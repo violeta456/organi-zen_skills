@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "excluded_topics": [
+    "salud", "health", "medico", "medical", "hospital", "clinica", "clinic", "terapia", "therapy", "psicologo",
+    "psychologist", "eps", "iglesia", "church", "parroquia", "parish", "religion", "biblia", "bible", "misa",
+    "partido", "militancia", "militante", "sindicato", "sindical", "lgbt", "lgbtq", "lgbtiq", "queer", "gay",
+    "lesbiana", "lesbian", "bisexual", "etnia", "etnico", "ethnic", "cabildo", "indigena", "biometria", "biometric",
+    "huella", "fingerprint", "banco", "bank", "nomina", "payroll", "salario", "salary", "sueldo", "prestamo",
+    "loan", "deuda", "debt", "extracto", "hijo", "hija", "hijos", "hijas", "kids", "guarderia",
+    "nursery", "tinder", "bumble", "dating"
+  ],
+  "sensitive_zone_terms": [
+    "notas", "calificaciones", "grades", "gradebook", "boletines", "cedula", "cedulas", "pasaporte", "passport", "identificacion",
+    "rrhh", "personnel", "applicants", "candidatos", "passwords", "contrasenas", "claves", "credentials", "secrets", "estudiantes",
+    "students", "alumnos", "pacientes", "patients"
+  ],
+  "rules": [
+    {
+      "id": "R-CONTACT-KEY",
+      "section": "Key contacts",
+      "params": {
+        "min_reciprocal": 5,
+        "window_days": 90
+      }
+    },
+    {
+      "id": "R-PROJECT",
+      "section": "Projects / Courses",
+      "params": {
+        "min_sources": 2,
+        "min_months": 2,
+        "course_patterns": ["curso", "course", "materia", "asignatura", "semestre", "semester", "syllabus", "parcial", "taller", "tarea", "homework", "assignment", "clase", "lecture", "^[a-z]{2,4}[0-9]{3,4}$"]
+      }
+    },
+    {
+      "id": "R-ACTIVE",
+      "section": "Projects / Courses",
+      "params": {
+        "active_days": 60
+      }
+    },
+    {
+      "id": "R-INTEREST-STABLE",
+      "section": "Interests",
+      "params": {
+        "min_signal_types": 2,
+        "stable_months": 3
+      }
+    },
+    {
+      "id": "R-RECURRING",
+      "section": "Responsibilities and rhythms",
+      "params": {
+        "min_occurrences": 3,
+        "weekly_days": [5, 9],
+        "monthly_days": [25, 35],
+        "term_days": [120, 200],
+        "max_interval_deviation": 0.25
+      }
+    },
+    {
+      "id": "R-STYLE",
+      "section": "Organizing style",
+      "params": {
+        "filer_min_depth": 3,
+        "filer_max_loose_pct": 20,
+        "piler_min_loose_pct": 40,
+        "searcher_max_depth": 1.5,
+        "email_filer_min_labeled_pct": 60,
+        "email_piler_min_inbox_pct": 50,
+        "email_searcher_max_labeled_pct": 10,
+        "email_searcher_max_inbox_pct": 20
+      }
+    },
+    {
+      "id": "R-ROLE",
+      "section": "Identity",
+      "params": {
+        "min_signal_kinds": 2,
+        "high_min_signal_kinds": 3
+      }
+    },
+    {
+      "id": "R-DECAY",
+      "section": "all",
+      "params": {
+        "interests_days": 365,
+        "projects_days": 90,
+        "contacts_days": 365,
+        "rhythm_missed_occurrences": 3
+      }
+    },
+    {
+      "id": "R-STATUS",
+      "section": "Projects / Courses",
+      "params": {
+        "min_idle_days": 30,
+        "min_closure_signals": 1,
+        "closure_terms": ["archive", "archivo", "archivado", "old", "viejo", "done", "terminado", "finalizado", "cerrado", "closed", "entrega final", "informe final", "final report", "acta de cierre", "sustentacion", "defense"]
+      }
+    },
+    {
+      "id": "R-CONFIDENCE",
+      "section": "all",
+      "params": {
+        "barely_factor": 1.5,
+        "max_clarifications": 5
+      }
+    },
+    {
+      "id": "R-VALIDATION",
+      "section": "all",
+      "params": {
+        "max_questions_per_round": 5,
+        "min_corrections": 2
+      }
+    }
+  ]
+}

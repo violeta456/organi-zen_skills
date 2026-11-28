@@ -12,7 +12,7 @@ This skill recognizes who the user is in each environment (email, local file exp
 ## When to use
 
 - Create: an environment (email account, local folder, cloud storage account) has no profile yet, or the user asks to be profiled there.
-- Update: the user reports a change (new role, project, course, contact, interest, or a closed project), or the profile has had no update in 90 days.
+- Update: the user reports a change (new role, project, course, contact, interest, or a closed project), or the profile has had no update in 90 days (`default`, `profile.stale_after_days` in `scripts/defaults.json`).
 - Validate: a profile line has low confidence (ask the user a yes/no question), or the user corrected an item another skill classified with the profile (propose updating that line).
 - Explain (runs `/profile-validate`): the user asks what is known about them in an environment, or why a line was inferred. Show the evidence behind each line.
 - On request from another skill: any skill that needs to know the user in an environment (for example, classifying, organizing, or cleaning) reads the profile as its source of context. If the profile is missing, stale, or lacks what that skill needs, propose creating or updating it; do not write it without confirmation.
@@ -58,52 +58,54 @@ Profile location: each environment keeps a `profiles/` folder with `profile-<env
    * `references/recognition-targets.md` — what to recognize beyond the profile type: role, focus, interests, stage, organizing style, rhythms.
    * `references/profile-dimensions.md` — the six dimensions every environment is read through: production, attention, grouping, relationships, time, weight.
    * `references/signals-email.md`, `references/signals-local.md`, `references/signals-cloud.md` — signals, noise and weights per environment; read only the one for the current environment.
-   * `references/inference-rules.md` — thresholds and rules that turn signals into profile lines with confidence.
+   * `references/inference-rules.md` — thresholds and rules that turn signals into profile lines with confidence. Values in `assets/rules.json`.
    * `references/privacy.md` — what is never stored or inferred, reading levels N0 to N4.
-   * `references/profile-schema.md` — profile file format, sections and line tags.
+   * `references/profile-schema.md` — profile file format, sections and line tags. Blank profile in `assets/profile-template.md`.
 * Instructions:
    1. Phase 1 — Reconnaissance: Confirm the environment and its identifier, check access (email or cloud connector, folder access), and agree on the profile location. Read `recognition-targets.md` and `profile-dimensions.md`. Read structure only: labels or folder tree, counts, sizes, date range. Build a map of the environment. No profile written yet.
-   2. Phase 2 — Signal Analysis: Read `signals-<environment>.md` and `privacy.md`. Collect metadata (sent mail from the last 180 days, own files from the last 12 months, full folder tree) in batches, respecting API limits; sample by month when volume exceeds the limits in `signals-<environment>.md`. Drop noise and save the result as `signals-<environment>.json` in the format of `profile-dimensions.md`. Run `scripts/inventory_local.py` for local folders, then `scripts/aggregate_signals.py`. Read `inference-rules.md` and run `scripts/apply_rules.py`. Extract role, projects, courses, interests, key contacts, organizing style, rhythms.
+   2. Phase 2 — Signal Analysis: Read `signals-<environment>.md` and `privacy.md`. Collect metadata (sent mail from the last 180 days, own files from the last 12 months, full folder tree; all `default` values in `scripts/defaults.json`) in batches, respecting API limits; sample when volume exceeds the limits in `signals-<environment>.md`. Mark noise with its reason instead of deleting it, and save the result as `signals-<environment>.json` in the format of `profile-dimensions.md`, outside `profiles/`. For local folders, `scripts/inventory_local.py` writes that file. Run `scripts/aggregate_signals.py` to get `signals-<environment>.aggregate.json`. Read `inference-rules.md` and run `scripts/apply_rules.py` to get `candidates-<environment>.json`. Extract role, projects, courses, interests, key contacts, organizing style, rhythms.
    3. Resolve ambiguous candidates with N3 reads only (signature, first lines, headings) and record what was read.
    4. Phase 3 — Profile Generation: Read `profile-schema.md` and draft `profile-<environment>.md` with:
       * `Identity`: role, organization or institution, stage, since when.
       * `Projects / Courses`: name, status, period, signals, where it lives.
-      * `Interests`: topic, scope, stable or temporary, signals, last seen.
-      * `Key contacts`: name or role, institutional address, relationship.
+      * `Focus areas`: area, signals.
+      * `Interests`: topic, scope, stable or temporary, signals, use when organizing, last seen.
+      * `Key contacts`: name or role, institutional address, relationship, why it matters.
       * `Organizing style`: filer, piler or searcher; depth; naming habits.
-      * `Rhythms`: recurring tasks, term or fiscal calendar.
+      * `Responsibilities and rhythms`: recurring tasks, term or fiscal calendar.
       * `Sensitive zones`: folders or labels with third-party data, never their content.
-   5. Tag every inference: `[EVIDENCE: source]` for high confidence, `[NEEDS VALIDATION: reason]` for moderate, `[NEEDS CLARIFICATION: question]` when no evidence exists (max 5).
-   6. Show the draft. Write `profiles/profile-<environment>.md` only after the user confirms.
+      * `Rejected`: lines the person rejected, empty at creation.
+   5. Tag every inference: `[EVIDENCE: source]` for high confidence, `[NEEDS VALIDATION: reason]` for moderate, `[NEEDS CLARIFICATION: question]` when no evidence exists (max 5, `default`, `R-CONFIDENCE.max_clarifications` in `assets/rules.json`).
+   6. Show the draft. Write `profiles/profile-<environment>.md` only after the user confirms, then delete the `signals-<environment>*.json` and `candidates-<environment>.json` working files.
    7. Do NOT move, rename, delete or open any item with an application. Reads only.
-   8. Report a completion summary with profile path, sources and windows scanned, item counts, items read at N3, and pending markers. Then run `/profile-validate` if markers remain.
+   8. Report a completion summary with profile path, sources and windows scanned, item counts, items read at N3, noise and errors left out, and pending markers. Then run `/profile-validate` if markers remain.
 
 2. `/profile-update [environment]`
 
-* When to run: When the user reports a change, `suggestions-<environment>.md` has pending corrections, or `updated` is older than 90 days.
+* When to run: When the user reports a change, `suggestions-<environment>.md` has pending corrections, or `updated` is older than 90 days (`default`, `profile.stale_after_days` in `scripts/defaults.json`).
 * Reference:
    * `references/signals-email.md`, `references/signals-local.md`, `references/signals-cloud.md` — signals, noise and weights per environment; read only the one for the current environment.
    * `references/privacy.md` — what is never stored or inferred, reading levels N0 to N4.
-   * `references/inference-rules.md` — thresholds, decay rules for lines with no recent signal, status changes.
+   * `references/inference-rules.md` — thresholds, decay rules for lines with no recent signal, status changes. Values in `assets/rules.json`.
    * `references/profile-schema.md` — diff format and history versioning.
 * Instructions:
    1. Load `profiles/profile-<environment>.md` and read `updated`.
-   2. Read `signals-<environment>.md` and `privacy.md`. Scan metadata since `updated` in batches, drop noise, save it as `signals-<environment>.json`, and run `scripts/aggregate_signals.py`.
+   2. Read `signals-<environment>.md` and `privacy.md`. Scan metadata since `updated` in batches, mark noise, save it as `signals-<environment>.json` outside `profiles/`, and run `scripts/aggregate_signals.py`.
    3. Collect pending corrections from `profiles/suggestions-<environment>.md`.
-   4. Read `inference-rules.md` and run `scripts/apply_rules.py`. Propose changes: new lines, `closed` for finished projects, `inactive` for lines with no signal past the threshold. Never delete history.
+   4. Read `inference-rules.md` and run `scripts/apply_rules.py` with `--profile profiles/profile-<environment>.md`. Propose changes: new lines, `closed` for finished projects, `inactive` for lines with no signal past the threshold. Never delete history.
    5. Read `profile-schema.md` and show a diff table: `| Change | Line | Evidence |`.
-   6. Write only confirmed lines and move the previous version to `profiles/history/profile-<environment>_YYYY-MM-DD.md`. Clear the applied suggestions. Then run `/profile-validate` if markers remain.
+   6. Write only confirmed lines and move the previous version to `profiles/history/profile-<environment>_YYYY-MM-DD.md`. Clear the applied suggestions and delete the working files. Then run `/profile-validate` if markers remain.
 
 3. `/profile-validate [environment]`
 
 * When to run: After create or update, when `[NEEDS VALIDATION]` or `[NEEDS CLARIFICATION]` markers remain, or when the user asks why a line was inferred.
 * Reference:
-   * `references/validation.md` — confidence thresholds, question format, correction-by-use rules.
+   * `references/validation.md` — question priority and format, answers, correction-by-use rules. Values in `R-VALIDATION` of `assets/rules.json`.
 * Instructions:
    1. Read `validation.md`. Select lines marked `[NEEDS VALIDATION]` or `[NEEDS CLARIFICATION]`.
-   2. Present them as yes or no questions (max 5 per round, one line per question) and wait for answers before saving.
+   2. Present them as yes or no questions (max 5 per round, `default`, `R-VALIDATION.max_questions_per_round`; one line per question) and wait for answers before saving.
    3. Yes: replace the marker with `[EVIDENCE: user]`. No: remove the line and record it in the profile's `Rejected` section so it is not proposed again.
-   4. Apply correction by use: when two or more corrections in `suggestions-<environment>.md` point to the same line, propose the change.
+   4. Apply correction by use: when two or more corrections (`default`, `R-VALIDATION.min_corrections`) in `suggestions-<environment>.md` point to the same line with the same change, propose it.
    5. When the user asks why a line exists, show its evidence and confidence.
    6. Do NOT change lines the user did not answer.
 
@@ -112,7 +114,7 @@ Profile location: each environment keeps a `profiles/` folder with `profile-<env
 1. `/profile-create`
 
 * Profile draft: `profile-<environment>.md` with every line tagged `[EVIDENCE]`, `[NEEDS VALIDATION]` or `[NEEDS CLARIFICATION]`, followed by the confirmation request.
-* Completion summary: profile path, sources and windows scanned, item counts, items read at N3, pending markers.
+* Completion summary: profile path, sources and windows scanned, item counts, items read at N3, noise and errors left out, pending markers.
 
 2. `/profile-update`
 
@@ -129,5 +131,5 @@ Profile location: each environment keeps a `profiles/` folder with `profile-<env
 * Email: Gmail or Outlook connector with read access to messages, labels and metadata, plus a cloud storage or local folder chosen by the user for its `profiles/`.
 * Cloud storage: Google Drive, OneDrive or Dropbox connector with read access to file metadata (owner, modified by, viewed, shared, starred). Write access only to the `profiles/` folder.
 * Local file explorer: access to the folder (Claude Code or a connected folder).
-* Scripts: Python 3.10+, standard library only. Requires code execution; without it, apply `inference-rules.md` manually on a smaller sample and say so in the summary.
+* Scripts: Python 3.10+, standard library only. They read `assets/rules.json`; tests run with `python -m unittest discover -s scripts/tests`. Requires code execution; without it, apply `inference-rules.md` manually on a smaller sample and say so in the summary.
 * Missing access: stop at Phase 1 of `/profile-create`, name the connector or permission needed, and write nothing.

@@ -1,0 +1,37 @@
+{
+  "_about": "Collection defaults for recognizing-user-profiles. Thresholds for inference live in assets/rules.json, not here. Every value is an adjustable default. Email and cloud collection is done through connectors and follows these values directly. scripts/inventory_local.py reads the local values, and scripts/apply_rules.py reads email.free_mail_domains.",
+  "email": {
+    "sent_window_days": 180,
+    "batch_size": 100,
+    "max_messages": 2000,
+    "large_list_recipients": 20,
+    "spike_factor": 3,
+    "free_mail_domains": [
+      "gmail.com",
+      "googlemail.com",
+      "hotmail.com",
+      "hotmail.es",
+      "outlook.com",
+      "outlook.es",
+      "live.com",
+      "yahoo.com",
+      "yahoo.es",
+      "icloud.com",
+      "me.com",
+      "protonmail.com",
+      "proton.me",
+      "aol.com"
+    ]
+  },
+  "local": {
+    "files_window_months": 12,
+    "max_items": 50000
+  },
+  "cloud": {
+    "files_window_months": 12,
+    "max_files": 5000
+  },
+  "profile": {
+    "stale_after_days": 90
+  }
+}
