@@ -66,7 +66,7 @@ Where a file sits says what state it is in, not only what it is about ([Barreau 
 - Acquired: any file inside Downloads. Set `by_user: false`, with `action: "received"` while it is untouched and `action: "modified"` once it was edited there. Editing a file in Downloads shows attention, not ownership.
 - Adopted: a file that came from outside and was later moved out of Downloads into a structured folder. Treat it as the person's own, because moving it into their own structure is a choice.
 - Copied in: a creation date later than the modification date. Likely received or copied from another device. It counts as own only if it was later modified.
-- Moved collection: at least 20 copied-in files (`default`, `local.migration_min_files`) that share a creation day, outside Downloads. A new computer or a restored backup copies everything at once, so these files are the person's own. The inventory sets `by_user: true` and `migrated: true` on them.
+- Moved collection: at least 20 copied-in files (`default`, `local.migration_min_files`) that share a creation day, outside Downloads. A new computer or a restored backup copies everything at once, so these files are the person's own. The inventory sets `by_user: true` and `migrated: true` on them. The exception is an unpacked archive: when the files sit under a folder named like a `.zip`, `.rar`, `.7z` or `.tar` file found anywhere in the tree, such as `Curso_Python/` next to `Downloads/Curso_Python.zip`, they stay received.
 - The internet origin mark (the Windows `Zone.Identifier` stream, the macOS quarantine attribute) may be used only as a yes-or-no flag. Check whether it exists. Never read its value. `privacy.md` explains why.
 
 ## File names

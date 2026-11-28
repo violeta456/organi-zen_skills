@@ -22,7 +22,9 @@ Output schema:
     "confidence": "high|moderate|none",
     "tag": str,                          # [EVIDENCE: ...], [NEEDS VALIDATION: ...] or [NEEDS CLARIFICATION: ...]
     "rule_id": str, "evidence": [str], "last_seen": "YYYY-MM-DD" | null,
-    "change": "added|changed|inactive|closed" | null   # null without --profile, or when nothing changed
+    "change": "added|changed|inactive|closed" | null,  # null without --profile, or when nothing changed
+    "possible_match": str                # only on "added": an existing line containing the same words
+    "first_seen": "YYYY-MM-DD"           # Projects / Courses only
   }],
   "clarifications": [str],               # at most R-CONFIDENCE.max_clarifications
   "skipped_rules": [{"rule_id": str, "reason": str}],
@@ -41,6 +43,9 @@ import sys
 import unicodedata
 from datetime import date, timedelta
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from textnorm import matches, term_set, words as norm_words  # noqa: E402
 
 DEFAULT_RULES = Path(__file__).resolve().parent.parent / "assets" / "rules.json"
 DEFAULT_DEFAULTS = Path(__file__).resolve().parent / "defaults.json"  # email.free_mail_domains
@@ -165,7 +170,7 @@ class RuleEngine:
         for rid in KNOWN_RULES:
             if rid not in self.params:
                 self.skipped.append({"rule_id": rid, "reason": "not defined in rules.json"})
-        self.excluded = [norm(t) for t in rules_doc.get("excluded_topics", [])]
+        self.excluded = term_set(rules_doc.get("excluded_topics", []))
         self.as_of = day(agg.get("as_of")) or day((agg.get("window") or {}).get("to")) or date.today()
         conf = self.params.get("R-CONFIDENCE", {})
         self.factor = conf.get("barely_factor", 1.5)
@@ -188,11 +193,7 @@ class RuleEngine:
         return True
 
     def is_excluded(self, *texts: str) -> bool:
-        for text in texts:
-            n, ws = norm(text), words(text)
-            if any((t in n) if " " in t else (t in ws) for t in self.excluded):
-                return True
-        return False
+        return any(matches(w, self.excluded) for text in texts for w in norm_words(text))
 
     def days_since(self, value) -> int | None:
         d = day(value)
@@ -212,7 +213,7 @@ class RuleEngine:
         out = []
         for t in self.agg["tokens"]:
             token, sources, months = t["token"], t.get("sources", []), t.get("months_active", 0)
-            if self.is_excluded(token):
+            if self.is_excluded(token) or t.get("count", 0) < p.get("min_items", 3):
                 continue
             if months < min_months:
                 # One busy month: a folder created or copied at once, or a short intense effort.
@@ -381,6 +382,9 @@ class RuleEngine:
             line = self.find_line(c)
             if line is None:
                 c["change"] = "added"
+                near = self.near_line(c)
+                if near:
+                    c["possible_match"] = near
             else:
                 old = self.line_status(c["section"], line)
                 if c["section"] == "Projects / Courses" and c["status"] and old and c["status"] != old:
@@ -404,17 +408,34 @@ class RuleEngine:
     def first_cell(row: dict) -> str:
         return re.sub(r"\s*\(inactive\)\s*$", "", next(iter(row.values()), "")).strip()
 
+    @staticmethod
+    def key(text: str) -> str:
+        """Comparison key: lowercase, no accents, no "(inactive)", words joined by one space."""
+        return " ".join(norm_words(re.sub(r"\(inactive\)", "", str(text))))
+
+    @staticmethod
+    def where_key(text: str) -> str:
+        return " ".join(w for w in norm_words(text) if w not in {"label", "folder", "carpeta", "etiqueta"})
+
     def same(self, cell: str, value: str) -> bool:
-        a, b = norm(re.sub(r"\(inactive\)", "", cell)), norm(value)
-        return a == b or (bool(words(b)) and words(b) <= words(a))
+        """Exact match only. "Atlas" and "Atlas II" are different lines."""
+        return self.key(cell) == self.key(value)
 
     def find_line(self, c: dict) -> dict | None:
         for row in self.profile.get(c["section"], []):
             if self.same(self.first_cell(row), c["value"]):
                 return row
             where = row.get("Where it lives") or row.get("Institutional address") or ""
-            if where and self.same(where, c["value"]):
+            if where and self.where_key(where) == self.key(c["value"]):
                 return row
+        return None
+
+    def near_line(self, c: dict) -> str | None:
+        """An existing line whose words contain the candidate's words, offered as a hint only."""
+        want = set(norm_words(c["value"]))
+        for row in self.profile.get(c["section"], []):
+            if want and want <= set(norm_words(self.first_cell(row))):
+                return self.first_cell(row)
         return None
 
     def line_status(self, section: str, row: dict) -> str | None:
@@ -427,7 +448,7 @@ class RuleEngine:
         out = []
         d = self.params.get("R-DECAY")
         st = self.params.get("R-STATUS")
-        tokens = {norm(t["token"]): t for t in self.agg.get("tokens", [])}
+        tokens = {self.key(t["token"]): t for t in self.agg.get("tokens", [])}
         by_value = {(c["section"], norm(c["value"] or "")): c for c in candidates}
 
         for row in self.profile.get("Projects / Courses", []):
@@ -435,7 +456,7 @@ class RuleEngine:
             if status in {"closed", "inactive"}:
                 continue
             match = by_value.get(("Projects / Courses", norm(name)))
-            tok = next((tokens[w] for w in words(name) | words(row.get("Where it lives", "")) if w in tokens), None)
+            tok = tokens.get(self.key(name)) or tokens.get(self.where_key(row.get("Where it lives", "")))
             last = max(filter(None, [day(row.get("Last seen")), day(match and match["last_seen"]),
                                      day(tok and tok.get("last_seen"))]), default=None)
             idle = (self.as_of - last).days if last else None
@@ -449,12 +470,12 @@ class RuleEngine:
                                               [f"no signal for {idle} days"], last))
 
         if d:
-            topics = {norm(t["topic"]): t for t in self.agg.get("topics", [])}
+            topics = {self.key(t["topic"]): t for t in self.agg.get("topics", [])}
             for row in self.profile.get("Interests", []):
                 name = self.first_cell(row)
                 if "(inactive)" in next(iter(row.values()), ""):
                     continue
-                t = next((topics[w] for w in words(name) if w in topics), None)
+                t = topics.get(self.key(name))
                 last = max(filter(None, [day(row.get("Last seen")), day(t and t.get("last_seen"))]), default=None)
                 if last and (self.as_of - last).days > d.get("interests_days", 365):
                     out.append(self.status_change(row, name, "inactive", "R-DECAY",
@@ -471,7 +492,8 @@ class RuleEngine:
             for row in self.profile.get("Responsibilities and rhythms", []):
                 name = self.first_cell(row)
                 period = PERIOD_DAYS.get(norm(row.get("Period", "")))
-                r = next((r for r in self.agg.get("recurring", []) if words(r["pattern"]) & words(name)), None)
+                r = next((r for r in self.agg.get("recurring", [])
+                          if self.key(r["pattern"].replace("#", " ")) == self.key(name)), None)
                 last = day(r and (r.get("dates") or [None])[-1])
                 if period and last and (self.as_of - last).days > period * d.get("rhythm_missed_occurrences", 3):
                     out.append(self.status_change(row, name, "inactive", "R-DECAY",

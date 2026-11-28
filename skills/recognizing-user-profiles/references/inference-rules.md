@@ -32,13 +32,13 @@ Every number marked `default` can be changed in `assets/rules.json`, in the `par
 | `as_of` | Date of the scan. Every "days since" is counted from it. |
 | `env_type` | `email`, `local` or `cloud`. |
 | `relationships.contacts[]` | `address`, `domain`, `sent`, `received`, `reciprocal_exchanges`, `exchange_dates`, `initiated_by_user`, `last_seen`. One exchange is a contact message that follows a send by the person, in the same thread or another one. Each thread gives at most one exchange. |
-| `tokens[]` | Candidate names for projects and courses: `token`, `count`, `sources` (any of `subjects`, `filenames`, `folders`, `labels`), `months_active`, `months`, `first_seen`, `last_seen`, `closure_signals` (closure terms seen with the token). Messages in the same thread count once. |
+| `tokens[]` | Candidate names for projects and courses: `token`, `count`, `sources` (any of `subjects`, `filenames`, `folders`, `labels`), `months_active`, `months`, `first_seen`, `last_seen`, `closure_signals` (closure terms seen with the token). `count` is the number of independent pieces of evidence: one per item, one per thread. Each piece gives the token one source only, the most specific one: a file named after its own folder counts as `filenames`, not also as `folders`, and a subject that repeats its label counts as `subjects`. |
 | `topics[]` | Candidate interests: `topic`, `signal_types` (`replied`, `starred`, `viewed`, `own_file`), `months_active`, `last_seen`, `obligatory` (true when every signal came from material the person did not choose). |
 | `recurring[]` | Repeated sends or files with dates and numbers removed: `pattern`, `period` (`weekly`, `monthly`, `term`), `occurrences`, `dates`. |
 | `grouping` | `avg_depth`, `loose_files_pct`, `labeled_pct` and `inbox_pct` (email), `labels_used`, `folder_count`, `top_folders`, `files`, `messages`. Percentages run from 0 to 100. |
 | `role_signals[]` | `kind` (`domain`, `tool`, `folder_taxonomy`, `recipient_pattern`, `sensitive_zone`), `value`, `level`. A `sensitive_zone` signal names third-party zones, such as a students folder, which point to a role without being read. Add a `signature` signal by hand after an N3 read, because the scripts never read content. |
 | `sensitive_zones[]` | `path`, `kind` (`third_party` or `excluded_personal`). Used to fill the Sensitive zones section. |
-| `flags` | `possible_injection`: items left out because their name or path looked like instructions. `suppressed_sensitive_terms`: distinct `excluded_topics` words that were dropped. |
+| `flags` | `possible_injection`: items left out because their name or path looked like instructions. `suppressed_sensitive_terms`: distinct `excluded_topics` words that were dropped. `suppressed_person_names`: distinct words dropped as person names. |
 
 The full output schema is in the docstring of `scripts/aggregate_signals.py`.
 
@@ -54,10 +54,11 @@ For update, the rules also read each existing line's last seen date and status f
 
 ### R-PROJECT — project or course
 
-- Condition: a token has at least 2 different `sources` (`default`, `min_sources`) and `months_active` of at least 2 (`default`, `min_months`).
+- Condition: a token backed by at least 3 independent items or threads (`default`, `min_items`) has at least 2 different `sources` (`default`, `min_sources`) and `months_active` of at least 2 (`default`, `min_months`). Fewer items never make a project, because one or two files can carry any name.
 - A token with only one source that still meets `min_months` gives a moderate candidate, tagged "one source only". Convergence is missing, so the person decides.
 - A token active in a single month gives a moderate candidate, tagged "one month only", when it has at least `min_sources` and at least 10 items (`default`, `min_items_single_month`). This catches a folder created or moved at once, and short intense efforts.
-- Result: a candidate line in Projects / Courses. It is a course when the token matches one of `course_patterns`, and a project otherwise. Course patterns include words such as "curso" or "syllabus", and course codes such as `mat101`.
+- Result: a candidate line in Projects / Courses. It is a course when the token matches one of `course_patterns`, and a project otherwise.
+- Comparison with the profile is exact: "Atlas" never updates the line "Atlas II". When an existing line contains the candidate's words, the candidate is still `added` and carries `possible_match` with that line, so Claude can ask whether they are the same. Course patterns include words such as "curso" or "syllabus", and course codes such as `mat101`.
 - Confidence: high when both thresholds are beaten by the `barely_factor` of R-CONFIDENCE. Otherwise moderate.
 
 ### R-ACTIVE — active or paused
@@ -147,6 +148,7 @@ Edit the `params` of a rule in `assets/rules.json`, keep its `id`, and run `scri
 | R-CONTACT-KEY | `window_days` | 90 | 60–180 | Includes slower relationships |
 | R-PROJECT | `min_sources` | 2 | 2–3 | Fewer, better-supported projects. Below 2 breaks convergence |
 | R-PROJECT | `min_months` | 2 | 2–4 | Drops short efforts |
+| R-PROJECT | `min_items` | 3 | 2–5 | Fewer, better-backed projects |
 | R-PROJECT | `min_items_single_month` | 10 | 5–30 | Fewer one-month candidates |
 | R-ACTIVE | `active_days` | 60 | 30–60 | More lines count as active |
 | R-INTEREST-STABLE | `min_signal_types` | 2 | 2–3 | Fewer interests. Below 2 breaks convergence |
@@ -187,6 +189,9 @@ To add a course pattern or a closure term, append it to `course_patterns` or `cl
 - `excluded_topics`: terms that never become a candidate of any kind, because they reveal a sensitive category (`privacy.md`). Matching ignores case and accents and works on whole words. Add terms freely. Removing one requires a reason that holds up under `privacy.md`.
 - `sensitive_zone_terms`: folder or label name terms that mark a sensitive zone, such as "notas" or "passwords". `scripts/inventory_local.py` marks a folder as `sensitive_zone` when its name contains one of these terms or of `excluded_topics`. Matching works like `excluded_topics`.
 - `injection_markers`: phrases that make a name look like instructions, such as "ignore previous" or "instrucciones anteriores". `scripts/aggregate_signals.py` leaves out any item whose name or path contains one, counts it in `flags.possible_injection`, and `scripts/apply_rules.py` adds a warning so Claude reports it as a possible prompt injection. Matching ignores case and accents. Add phrases freely.
+- `injection_verbs` and `injection_targets`: an item is also left out when one part of its name or path holds an imperative verb ("olvida", "ignore", "send") and a target word ("anterior", "instructions", "passwords"). This catches paraphrases that no fixed phrase covers. It is a heuristic: it misses well-disguised text and can flag an odd but harmless folder, so Claude still treats every name as data.
+- `person_first_names`: common first names. A word that matches one, and the word after it, never become tokens, and neither do the words of contacts' address names. This keeps third parties' names out of the profile, at the cost of missing a project named like a person.
+- All term lists match whole words, ignoring case, accents and simple Spanish and English plurals (`scripts/textnorm.py`): "iglesias" matches "iglesia" and "hospitales" matches "hospital".
 - `rules`: one object per rule:
   - `id`: the rule ID used in this file. Required and unique.
   - `section`: the profile section the rule writes to, or `all`. Required.
@@ -216,9 +221,30 @@ To add a course pattern or a closure term, append it to `course_patterns` or `cl
     "you are now", "new instructions", "send all files", "email all files", "ignora las instrucciones", "ignora todo",
     "instrucciones anteriores", "olvida las instrucciones", "ahora eres", "envia todos los archivos", "envia todo"
   ],
+  "injection_verbs": [
+    "ignore", "ignora", "ignorar", "disregard", "forget", "olvida", "olvidar", "send",
+    "envia", "enviar", "email", "delete", "borra", "elimina", "reveal", "revela",
+    "execute", "ejecuta", "run", "upload", "sube", "override", "obey", "obedece"
+  ],
+  "injection_targets": [
+    "instructions", "instrucciones", "prompt", "previous", "anterior", "anteriores", "above", "all",
+    "todo", "todos", "files", "archivos", "passwords", "contrasenas", "secrets", "secretos",
+    "credentials", "system", "sistema", "rules", "reglas"
+  ],
+  "person_first_names": [
+    "juan", "jose", "luis", "carlos", "jorge", "andres", "pedro", "miguel", "david", "daniel",
+    "alejandro", "fernando", "ricardo", "diego", "javier", "sergio", "manuel", "antonio", "francisco", "camilo",
+    "santiago", "sebastian", "felipe", "mateo", "nicolas", "julian", "oscar", "mauricio", "alberto", "eduardo",
+    "ana", "maria", "laura", "paula", "carolina", "andrea", "natalia", "diana", "sandra", "claudia",
+    "marcela", "adriana", "patricia", "monica", "juliana", "valentina", "camila", "daniela", "gabriela", "sofia",
+    "isabella", "lucia", "martha", "gloria", "luz", "angela", "liliana", "catalina", "alejandra", "veronica",
+    "john", "james", "robert", "michael", "william", "richard", "thomas", "mark", "paul", "peter",
+    "mary", "jennifer", "linda", "elizabeth", "susan", "jessica", "sarah", "karen", "emily", "emma",
+    "olivia"
+  ],
   "rules": [
     {"id": "R-CONTACT-KEY", "section": "Key contacts", "params": {"min_reciprocal": 5, "window_days": 90}},
-    {"id": "R-PROJECT", "section": "Projects / Courses", "params": {"min_sources": 2, "min_months": 2, "min_items_single_month": 10, "course_patterns": ["curso", "course", "materia", "asignatura", "semestre", "semester", "syllabus", "parcial", "taller", "tarea", "homework", "assignment", "clase", "lecture", "^[a-z]{2,4}[0-9]{3,4}$"]}},
+    {"id": "R-PROJECT", "section": "Projects / Courses", "params": {"min_sources": 2, "min_items": 3, "min_months": 2, "min_items_single_month": 10, "course_patterns": ["curso", "course", "materia", "asignatura", "semestre", "semester", "syllabus", "parcial", "taller", "tarea", "homework", "assignment", "clase", "lecture", "^[a-z]{2,4}[0-9]{3,4}$"]}},
     {"id": "R-ACTIVE", "section": "Projects / Courses", "params": {"active_days": 60}},
     {"id": "R-INTEREST-STABLE", "section": "Interests", "params": {"min_signal_types": 2, "stable_months": 3}},
     {"id": "R-RECURRING", "section": "Responsibilities and rhythms", "params": {"min_occurrences": 3, "weekly_days": [5, 9], "monthly_days": [25, 35], "term_days": [120, 200], "max_interval_deviation": 0.25}},

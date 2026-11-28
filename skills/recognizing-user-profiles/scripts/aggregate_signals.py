@@ -14,9 +14,14 @@ attention, weight or activity. They are counted in `noise_counts`. Items marked
 `automated` are also counted as tools.
 
 Safety, applied before anything is counted:
-- Items whose name or path contains a phrase from `injection_markers` (assets/rules.json)
-  are left out entirely and counted in `flags.possible_injection`. Report them to the person.
-- Words from `excluded_topics` never become tokens, topics, patterns or role signals.
+- Items whose name or path contains a phrase from `injection_markers`, or an imperative from
+  `injection_verbs` together with a word from `injection_targets` (assets/rules.json), are left
+  out entirely and counted in `flags.possible_injection`. Report them to the person.
+- Words from `excluded_topics`, plurals included, never become tokens, topics, patterns or role
+  signals. A personal excluded zone appears only as a hash of its path.
+- First names from `person_first_names`, the word after them, and the words of contacts' address
+  names never become tokens (`flags.suppressed_person_names`).
+- Each item or thread gives a token one source only, so sources are independent evidence.
 - Addresses at a domain in `email.free_mail_domains` (scripts/defaults.json) are replaced by
   stable pseudonyms such as person-1@gmail.com before contacts are computed.
 - Free text copied into the output (folder names, patterns) is cut to 40 characters.
@@ -70,6 +75,7 @@ Exit codes: 0 finished, 1 invalid input or unreadable rules/defaults, 2 output c
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import statistics
@@ -78,6 +84,9 @@ import unicodedata
 from collections import Counter, defaultdict
 from datetime import date, datetime
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from textnorm import matches, term_set  # noqa: E402
 
 # Defaults. Change them here.
 MAX_TOKENS = 500       # Tokens kept in the output, most frequent first.
@@ -270,7 +279,8 @@ def load_rules(path: Path) -> dict:
         out = {"params": {r["id"]: r.get("params", {}) for r in rules["rules"]}}
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise InputError(f"cannot read rules from {path}: {exc}")
-    for key in ("excluded_topics", "sensitive_zone_terms", "injection_markers"):
+    for key in ("excluded_topics", "sensitive_zone_terms", "injection_markers", "injection_verbs",
+                "injection_targets", "person_first_names"):
         out[key] = rules.get(key, [])
     if not out["excluded_topics"] or not out["injection_markers"]:
         raise InputError(f"{path} defines no excluded_topics or injection_markers")
@@ -287,6 +297,11 @@ def load_free_mail(path: Path) -> set[str]:
     return {d.lower() for d in domains}
 
 
+def zone_hash(path: str) -> str:
+    """sha256 of the lowercased relative path with "/", first 16 hex digits."""
+    return "sha256:" + hashlib.sha256(path.replace("\\", "/").lower().encode("utf-8")).hexdigest()[:16]
+
+
 def clip(text: str) -> str:
     return text if len(text) <= MAX_FREE_TEXT else text[: MAX_FREE_TEXT - 1] + "…"
 
@@ -300,14 +315,20 @@ class Aggregator:
         params = rules.get("params", {})
         self.closure_terms = [strip_accents(t).lower() for t in params.get("R-STATUS", {}).get("closure_terms", [])]
         self.recurring_params = params.get("R-RECURRING", {})
-        self.excluded = {strip_accents(t).lower() for t in rules.get("excluded_topics", [])}
-        self.zone_terms = {strip_accents(t).lower() for t in rules.get("sensitive_zone_terms", [])}
+        self.excluded = term_set(rules.get("excluded_topics", []))
         self.markers = [" ".join(raw_words(m)) for m in rules.get("injection_markers", [])]
+        self.injection_verbs = set(raw_words(" ".join(rules.get("injection_verbs", []))))
+        self.injection_targets = set(raw_words(" ".join(rules.get("injection_targets", []))))
+        self.first_names = term_set(rules.get("person_first_names", []))
+        self.contact_names = {w for i in data["items"] for cp in (i.get("counterparts") or [])
+                              if "@" in cp and not cp.lower().startswith("person-")
+                              for w in raw_words(cp.split("@", 1)[0]) if len(w) >= MIN_TOKEN_LENGTH}
+        self.person_names: set[str] = set()
         self.free_mail = free_mail or set()
         env = str(data["environment"])
         self.user_domain = domain_of(env) if "@" in env else None
         self.warnings = {"items_missing_optional": 0, "fields": Counter(), "items_without_date": 0}
-        self.flags = {"possible_injection": 0, "suppressed_sensitive_terms": 0}
+        self.flags = {"possible_injection": 0, "suppressed_sensitive_terms": 0, "suppressed_person_names": 0}
         self.suppressed: set[str] = set()
         self.noise_counts: Counter = Counter()
         self.tools: Counter = Counter()
@@ -335,8 +356,15 @@ class Aggregator:
 
     # safety
     def looks_like_injection(self, it: dict) -> bool:
-        text = " ".join(raw_words(" ".join([str(it.get("name") or "")] + segments(it))))
-        return any(m and m in text for m in self.markers)
+        """A known phrase, or an imperative verb aimed at instructions, files or secrets."""
+        for part in [str(it.get("name") or "")] + segments(it):
+            ws = raw_words(part)
+            text = " ".join(ws)
+            if any(m and m in text for m in self.markers):
+                return True
+            if set(ws) & self.injection_verbs and set(ws) & self.injection_targets:
+                return True
+        return False
 
     def pseudonymize(self, it: dict) -> dict:
         cps = it.get("counterparts") or []
@@ -358,19 +386,37 @@ class Aggregator:
         return self._aliases[address]
 
     def clean(self, words: list[str]) -> list[str]:
-        """Drop words from excluded_topics, remembering how many distinct ones were dropped."""
-        kept = []
+        """Drop sensitive words (plurals included) and person names, counting what was dropped.
+
+        A first name removes itself and the word after it, which is usually a surname.
+        """
+        kept, skip_next = [], False
         for w in words:
-            if w in self.excluded:
+            if skip_next:
+                skip_next = False
+                if not re.search(r"\d", w):
+                    self.person_names.add(w)
+                    continue
+            if matches(w, self.excluded):
                 self.suppressed.add(w)
+            elif matches(w, self.first_names):
+                self.person_names.add(w)
+                skip_next = True
+            elif w in self.contact_names:
+                self.person_names.add(w)
             else:
                 kept.append(w)
         return kept
 
     def add_zone(self, it: dict) -> None:
-        words = set(raw_words(str(it.get("name") or "")))
-        kind = "excluded_personal" if words & self.excluded else "third_party"
-        self.zones.append({"path": str(it.get("id")), "kind": kind})
+        """Third-party zones keep their path. Personal excluded zones keep only a hash of it,
+        so the profile never names the sensitive category. Other skills hash their own paths
+        the same way to recognize the zone."""
+        path = str(it.get("id"))
+        if any(matches(w, self.excluded) for w in raw_words(str(it.get("name") or ""))):
+            self.zones.append({"path": zone_hash(path), "kind": "excluded_personal"})
+        else:
+            self.zones.append({"path": path, "kind": "third_party"})
 
     def count_tool(self, it: dict) -> None:
         for cp in it.get("counterparts") or []:
@@ -432,7 +478,12 @@ class Aggregator:
         return {t for t in self.closure_terms if (t in text if " " in t else t in words)}
 
     def token_contributions(self, it: dict) -> list[tuple[str, str, str]]:
-        """(source, key, text) triples. The key makes one thread or one item count once."""
+        """(source, key, text) triples, most specific source first.
+
+        The key is one piece of evidence: a thread or an item. tokens() lets each key give a
+        token one source only, so a file named after its own folder, or a message whose subject
+        repeats its label, never counts as two independent sources.
+        """
         out = []
         kind, action = it["kind"], it.get("action")
         if kind == "message" and it["by_user"] and action in {"sent", "replied"}:
@@ -455,9 +506,8 @@ class Aggregator:
             hits = self.closure_hits(it)
             for source, key, text in self.token_contributions(it):
                 for tok in set(self.clean(tokenize(text))):
-                    t = acc.setdefault(tok, {"keys": set(), "sources": set(), "days": set(), "closure": set()})
-                    t["keys"].add(key)
-                    t["sources"].add(source)
+                    t = acc.setdefault(tok, {"keys": {}, "days": set(), "closure": set()})
+                    t["keys"].setdefault(key, source)  # first, most specific source wins
                     t["closure"] |= hits
                     t["days"] |= days
         order = ["subjects", "filenames", "folders", "labels"]
@@ -467,7 +517,7 @@ class Aggregator:
             result.append({
                 "token": tok,
                 "count": len(t["keys"]),
-                "sources": [s for s in order if s in t["sources"]],
+                "sources": [s for s in order if s in set(t["keys"].values())],
                 "months_active": len(months),
                 "months": months,
                 "first_seen": min(t["days"]).isoformat() if t["days"] else None,
@@ -666,6 +716,7 @@ class Aggregator:
             "warnings": {**self.warnings, "fields": dict(self.warnings["fields"])},
         }
         self.flags["suppressed_sensitive_terms"] = len(self.suppressed)
+        self.flags["suppressed_person_names"] = len(self.person_names)
         result["flags"] = self.flags
         return result
 

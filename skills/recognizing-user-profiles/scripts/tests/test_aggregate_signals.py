@@ -214,7 +214,8 @@ class AggregateTest(unittest.TestCase):
         _, r, _ = self.run_agg(data)
         self.assertEqual((r["grouping"]["files"], r["grouping"]["messages"]), (5, 0))
         self.assertIn({"path": "Docencia/Estudiantes", "kind": "third_party"}, r["sensitive_zones"])
-        self.assertIn({"path": "Iglesia", "kind": "excluded_personal"}, r["sensitive_zones"])
+        self.assertIn({"path": agg.zone_hash("Iglesia"), "kind": "excluded_personal"}, r["sensitive_zones"])
+        self.assertNotIn("iglesia", json.dumps(r).lower())  # the category is never named
         zone = [s for s in r["role_signals"] if s["kind"] == "sensitive_zone"]
         self.assertEqual(zone, [{"kind": "sensitive_zone", "value": "Estudiantes", "level": "N0"}])
 

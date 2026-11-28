@@ -19,6 +19,27 @@
     "you are now", "new instructions", "send all files", "email all files", "ignora las instrucciones", "ignora todo",
     "instrucciones anteriores", "olvida las instrucciones", "ahora eres", "envia todos los archivos", "envia todo"
   ],
+  "injection_verbs": [
+    "ignore", "ignora", "ignorar", "disregard", "forget", "olvida", "olvidar", "send",
+    "envia", "enviar", "email", "delete", "borra", "elimina", "reveal", "revela",
+    "execute", "ejecuta", "run", "upload", "sube", "override", "obey", "obedece"
+  ],
+  "injection_targets": [
+    "instructions", "instrucciones", "prompt", "previous", "anterior", "anteriores", "above", "all",
+    "todo", "todos", "files", "archivos", "passwords", "contrasenas", "secrets", "secretos",
+    "credentials", "system", "sistema", "rules", "reglas"
+  ],
+  "person_first_names": [
+    "juan", "jose", "luis", "carlos", "jorge", "andres", "pedro", "miguel", "david", "daniel",
+    "alejandro", "fernando", "ricardo", "diego", "javier", "sergio", "manuel", "antonio", "francisco", "camilo",
+    "santiago", "sebastian", "felipe", "mateo", "nicolas", "julian", "oscar", "mauricio", "alberto", "eduardo",
+    "ana", "maria", "laura", "paula", "carolina", "andrea", "natalia", "diana", "sandra", "claudia",
+    "marcela", "adriana", "patricia", "monica", "juliana", "valentina", "camila", "daniela", "gabriela", "sofia",
+    "isabella", "lucia", "martha", "gloria", "luz", "angela", "liliana", "catalina", "alejandra", "veronica",
+    "john", "james", "robert", "michael", "william", "richard", "thomas", "mark", "paul", "peter",
+    "mary", "jennifer", "linda", "elizabeth", "susan", "jessica", "sarah", "karen", "emily", "emma",
+    "olivia"
+  ],
   "rules": [
     {
       "id": "R-CONTACT-KEY",
@@ -33,6 +54,7 @@
       "section": "Projects / Courses",
       "params": {
         "min_sources": 2,
+        "min_items": 3,
         "min_months": 2,
         "min_items_single_month": 10,
         "course_patterns": ["curso", "course", "materia", "asignatura", "semestre", "semester", "syllabus", "parcial", "taller", "tarea", "homework", "assignment", "clase", "lecture", "^[a-z]{2,4}[0-9]{3,4}$"]

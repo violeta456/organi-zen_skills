@@ -37,6 +37,9 @@ import unicodedata
 from datetime import date, datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from textnorm import matches, term_set  # noqa: E402
+
 # Defaults. Change them here.
 HERE = Path(__file__).resolve().parent
 DEFAULTS_FILE = HERE / "defaults.json"              # local.files_window_months, local.max_items
@@ -72,6 +75,7 @@ TEMP_PREFIXES = ("~$", ".~lock", "._")
 TEMP_EXTS = {"tmp", "temp", "part", "crdownload"}
 INSTALLER_EXTS = {"exe", "msi", "dmg", "pkg", "deb", "iso"}
 
+ARCHIVE_RE = re.compile(r"^(.+?)\.(zip|rar|7z|tgz|tar\.gz|tar)$", re.I)
 VERSION_PREFIX = re.compile(r"^(?:copy of|copia de)\s+", re.I)
 VERSION_SUFFIX = re.compile(r"(?:[\s_\-]+(?:v\d+|final|copy|copia)|\s*\(\d+\))+$", re.I)
 
@@ -129,6 +133,16 @@ def tokens(name: str) -> set[str]:
     return {t for t in re.split(r"[^a-z0-9]+", text) if t}
 
 
+def name_key(name: str) -> str:
+    return "".join(tokens_list(name))
+
+
+def tokens_list(name: str) -> list[str]:
+    text = unicodedata.normalize("NFKD", name)
+    text = "".join(c for c in text if not unicodedata.combining(c)).lower()
+    return [t for t in re.split(r"[^a-z0-9]+", text) if t]
+
+
 def version_of(name: str) -> str | None:
     """Base name a file is a version of (informe_v2.docx -> informe.docx), or None."""
     ext = extension(name)
@@ -173,7 +187,7 @@ def dir_noise(name: str, rel: str, depth: int, abspath: str, st: os.stat_result,
         return "system_folder"
     if is_synced(name, abspath):
         return "cloud_synced"
-    if tokens(name) & sensitive:
+    if any(matches(w, sensitive) for w in tokens(name)):
         return "sensitive_zone"
     return None
 
@@ -235,6 +249,7 @@ class Inventory:
         self.excluded = 0
         self.visited: set[tuple[int, int]] = set()
         self.root_is_drive = root.parent == root
+        self.archive_stems: set[str] = set()
 
     def error(self, rel: str, kind: str, detail: str) -> None:
         self.errors.append({"path": rel or ".", "type": kind, "detail": detail})
@@ -288,6 +303,9 @@ class Inventory:
             elif stat.S_ISREG(cst.st_mode):
                 if os.path.normcase(os.path.abspath(entry.path)) == os.path.normcase(str(self.out)):
                     continue
+                archive = ARCHIVE_RE.match(entry.name)
+                if archive:
+                    self.archive_stems.add(name_key(archive.group(1)))
                 direct_files += 1
                 direct_bytes += cst.st_size
                 self.file(entry.name, child_rel, rel, cst, received)
@@ -337,11 +355,22 @@ class Inventory:
                 groups.setdefault(it["created"][:10], []).append(it)
         moved = 0
         for same_day in groups.values():
-            if len(same_day) >= min_files:
+            if len(same_day) >= min_files and not self.from_archive(same_day):
                 for it in same_day:
                     it["by_user"], it["action"], it["migrated"] = True, "modified", True
                 moved += len(same_day)
         return moved
+
+    def from_archive(self, items: list[dict]) -> bool:
+        """True when the files sit under a folder named like an archive seen anywhere in the tree.
+
+        Unzipping a downloaded course pack also gives many files one creation day, but they were
+        received, not moved from the person's own computer.
+        """
+        parents = [it["path"] for it in items]
+        common = os.path.commonpath(parents) if all(parents) else ""
+        folders = [f for f in common.replace("\\", "/").split("/") if f]
+        return any(name_key(f) in self.archive_stems for f in folders)
 
     def mark_duplicates(self) -> None:
         groups: dict[tuple[str, int], list[dict]] = {}
@@ -403,8 +432,7 @@ def main(argv: list[str] | None = None) -> int:
         months = args.months if args.months is not None else int(local["files_window_months"])
         max_items = args.max_items if args.max_items is not None else int(local["max_items"])
         migration_min = int(local["migration_min_files"])
-        sensitive = {t for term in rules.get("sensitive_zone_terms", []) + rules.get("excluded_topics", [])
-                     for t in tokens(term)}
+        sensitive = term_set(rules.get("sensitive_zone_terms", []) + rules.get("excluded_topics", []))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"error: cannot read defaults or rules: {exc}", file=sys.stderr)
         return 1

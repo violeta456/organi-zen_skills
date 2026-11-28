@@ -152,8 +152,12 @@ def zone_rows(aggregate: dict | None) -> list[dict]:
     email = aggregate.get("env_type") == "email"
     rows = []
     for z in aggregate.get("sensitive_zones", []):
+        if z.get("kind") == "excluded_personal":
+            # Only a hash of the path: the profile must never name the category.
+            rows.append({"Path or label": z["path"], "Data type": "excluded personal data"})
+            continue
         place = f'Label "{z["path"]}"' if email else z["path"]
-        kind = "excluded personal data" if z.get("kind") == "excluded_personal" else "third-party data: name the kind"
+        kind = "third-party data: name the kind"
         rows.append({"Path or label": place, "Data type": kind})
     return rows
 

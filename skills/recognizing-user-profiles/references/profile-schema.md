@@ -55,6 +55,7 @@ Column values:
 - Use when organizing: a hint for other skills, such as "keep under label Reading".
 - Organizing style, Evidence: depth, loose files, inbox size.
 - Sensitive zones, Data type: the kind of data only, such as "student grades". Never content or names.
+- Sensitive zones, Path or label: the location of a third-party zone, or `sha256:<16 hex digits>` for a zone of the person's own excluded data, so the category is never written (see `privacy.md`).
 - Rejected line: the section and the first cell, such as `Interests › Photography`.
 
 ## Writing rules

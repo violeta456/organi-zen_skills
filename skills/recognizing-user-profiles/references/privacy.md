@@ -60,7 +60,7 @@ Some signals reveal a sensitive category. When you see one:
 1. Do not propose it as an interest, project, contact or rhythm. `scripts/apply_rules.py` enforces this with the `excluded_topics` list in `assets/rules.json`.
 2. Do not ask the person about it, not even to confirm. A question already shows that you inferred it.
 3. Exclude the folder, label or sender from the analysis. Write it to `signals-<environment>.json` as a single `folder` or `label` item with `noise: "sensitive_zone"` and no child items, so it is counted but nothing inside is listed.
-4. If it holds data about third parties, record it as a sensitive zone (see below). If it holds only the person's own data, record only its path, with the type "excluded personal data". That way other skills skip it without learning the category.
+4. If it holds data about third parties, record it as a sensitive zone (see below). If it holds only the person's own data, record only a hash of its path, with the type "excluded personal data". The hash is `sha256:` plus the first 16 hex digits of the SHA-256 of the lowercased relative path with `/`. Other skills hash their own paths the same way and skip a match, without the profile ever naming the category.
 
 | Category | Signals that reveal it |
 |---|---|
@@ -110,6 +110,7 @@ and only after the person approves that line.
 - If the contact has no institutional address, store the role alone, without any address. For example, "thesis co-author".
 - In `signals-<environment>.json`, replace the local part of personal-domain addresses with a stable pseudonym, such as `person-3@gmail.com`. This keeps counts and reciprocity without keeping the address. `scripts/aggregate_signals.py` applies the same pseudonyms to any personal address a collector missed, so none reaches the aggregate or the candidates.
 - Never store phone numbers, home addresses or personal notes about a contact.
+- Keep people's names out of every other section. `scripts/aggregate_signals.py` drops common first names, the word after them, and the words of contacts' address names before counting tokens, so "contrato_Juan_Perez.pdf" never yields a project called "Perez".
 - Keep `signals-<environment>.json` outside `profiles/`, and delete it once the profile is written. It holds third-party metadata that the profile does not need.
 
 ## Sensitive zones
@@ -117,7 +118,7 @@ and only after the person approves that line.
 A sensitive zone is a folder or label that holds data about third parties, or sensitive data, that you must not read.
 
 - Mark it as location plus data type, for example `Docencia/Notas` + "student grades" or the label `RRHH` + "staff records". The line format is in `profile-schema.md`.
-- Detect it at N0 only: from its name, from where it sits in the tree, or because the person says so. Never open items to confirm. The name terms are `sensitive_zone_terms` and `excluded_topics` in `assets/rules.json`.
+- Detect it at N0 only: from its name, from where it sits in the tree, or because the person says so. Never open items to confirm. Plurals count too: "Iglesias" or "Calificaciones finales" match. The name terms are `sensitive_zone_terms` and `excluded_topics` in `assets/rules.json`.
 - When unsure, ask a neutral question about third parties, such as "Does `Docencia/Notas` hold other people's data?". Never name a sensitive category in the question.
 - Record only location and data type, both N0 facts. List no names from inside it.
 - Other skills read the zone from the profile and must not read its content.
