@@ -233,6 +233,29 @@ environment: email-ana@uni.example
         self.assertIn({"rule_id": "R-STYLE", "reason": "not defined in rules.json"}, r["skipped_rules"])
         self.assertEqual(self.find(r, "Organizing style"), [])
 
+    def test_one_busy_month_is_moderate(self):
+        busy = token("expediente", ["filenames", "folders"], 1)
+        busy["count"] = 40
+        thin = token("borrador", ["filenames", "folders"], 1)
+        thin["count"] = 3
+        _, r, _ = self.run_rules(aggregate(tokens=[busy, thin]))
+        c = self.find(r, "Projects / Courses", "Expediente")[0]
+        self.assertEqual(c["confidence"], "moderate")
+        self.assertIn("one month only", c["tag"])
+        self.assertEqual(self.find(r, "Projects / Courses", "Borrador"), [])
+
+    def test_style_needs_enough_items(self):
+        small = aggregate(env_type="local", grouping={"avg_depth": 1.0, "loose_files_pct": 5.0, "top_folders": [],
+                                                       "labels_used": 0, "labeled_pct": None, "inbox_pct": None,
+                                                       "folder_count": 3, "files": 15, "messages": 0})
+        _, r, _ = self.run_rules(small)
+        self.assertEqual(self.find(r, "Organizing style"), [])
+        self.assertTrue(any(s["rule_id"] == "R-STYLE" and "too few" in s["reason"] for s in r["skipped_rules"]))
+
+    def test_project_carries_first_seen(self):
+        _, r, _ = self.run_rules(aggregate())
+        self.assertEqual(self.find(r, "Projects / Courses", "Atlas")[0]["first_seen"], "2026-06-01")
+
     def test_free_mail_contact_has_no_address(self):
         agg = aggregate()
         agg["relationships"]["contacts"][0].update(address="person-3@gmail.com", domain="gmail.com")

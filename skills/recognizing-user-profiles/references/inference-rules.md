@@ -35,8 +35,10 @@ Every number marked `default` can be changed in `assets/rules.json`, in the `par
 | `tokens[]` | Candidate names for projects and courses: `token`, `count`, `sources` (any of `subjects`, `filenames`, `folders`, `labels`), `months_active`, `months`, `first_seen`, `last_seen`, `closure_signals` (closure terms seen with the token). Messages in the same thread count once. |
 | `topics[]` | Candidate interests: `topic`, `signal_types` (`replied`, `starred`, `viewed`, `own_file`), `months_active`, `last_seen`, `obligatory` (true when every signal came from material the person did not choose). |
 | `recurring[]` | Repeated sends or files with dates and numbers removed: `pattern`, `period` (`weekly`, `monthly`, `term`), `occurrences`, `dates`. |
-| `grouping` | `avg_depth`, `loose_files_pct`, `labeled_pct` and `inbox_pct` (email), `labels_used`, `folder_count`, `top_folders`. Percentages run from 0 to 100. |
-| `role_signals[]` | `kind` (`domain`, `tool`, `folder_taxonomy`, `recipient_pattern`), `value`, `level`. Add a `signature` signal by hand after an N3 read, because the scripts never read content. |
+| `grouping` | `avg_depth`, `loose_files_pct`, `labeled_pct` and `inbox_pct` (email), `labels_used`, `folder_count`, `top_folders`, `files`, `messages`. Percentages run from 0 to 100. |
+| `role_signals[]` | `kind` (`domain`, `tool`, `folder_taxonomy`, `recipient_pattern`, `sensitive_zone`), `value`, `level`. A `sensitive_zone` signal names third-party zones, such as a students folder, which point to a role without being read. Add a `signature` signal by hand after an N3 read, because the scripts never read content. |
+| `sensitive_zones[]` | `path`, `kind` (`third_party` or `excluded_personal`). Used to fill the Sensitive zones section. |
+| `flags` | `possible_injection`: items left out because their name or path looked like instructions. `suppressed_sensitive_terms`: distinct `excluded_topics` words that were dropped. |
 
 The full output schema is in the docstring of `scripts/aggregate_signals.py`.
 
@@ -54,6 +56,7 @@ For update, the rules also read each existing line's last seen date and status f
 
 - Condition: a token has at least 2 different `sources` (`default`, `min_sources`) and `months_active` of at least 2 (`default`, `min_months`).
 - A token with only one source that still meets `min_months` gives a moderate candidate, tagged "one source only". Convergence is missing, so the person decides.
+- A token active in a single month gives a moderate candidate, tagged "one month only", when it has at least `min_sources` and at least 10 items (`default`, `min_items_single_month`). This catches a folder created or moved at once, and short intense efforts.
 - Result: a candidate line in Projects / Courses. It is a course when the token matches one of `course_patterns`, and a project otherwise. Course patterns include words such as "curso" or "syllabus", and course codes such as `mat101`.
 - Confidence: high when both thresholds are beaten by the `barely_factor` of R-CONFIDENCE. Otherwise moderate.
 
@@ -80,6 +83,7 @@ For update, the rules also read each existing line's last seen date and status f
 
 ### R-STYLE — organizing style
 
+- Minimum volume: at least 30 files (`default`, `min_files`) or 100 messages (`default`, `email_min_messages`). Below that, the rule is skipped and listed in `skipped_rules`, because a few items cannot show a style.
 - Conditions for files (local, cloud):
   - filer: `avg_depth` ≥ 3 (`default`, `filer_min_depth`) and `loose_files_pct` ≤ 20 (`default`, `filer_max_loose_pct`).
   - piler: `loose_files_pct` ≥ 40 (`default`, `piler_min_loose_pct`).
@@ -143,6 +147,7 @@ Edit the `params` of a rule in `assets/rules.json`, keep its `id`, and run `scri
 | R-CONTACT-KEY | `window_days` | 90 | 60–180 | Includes slower relationships |
 | R-PROJECT | `min_sources` | 2 | 2–3 | Fewer, better-supported projects. Below 2 breaks convergence |
 | R-PROJECT | `min_months` | 2 | 2–4 | Drops short efforts |
+| R-PROJECT | `min_items_single_month` | 10 | 5–30 | Fewer one-month candidates |
 | R-ACTIVE | `active_days` | 60 | 30–60 | More lines count as active |
 | R-INTEREST-STABLE | `min_signal_types` | 2 | 2–3 | Fewer interests. Below 2 breaks convergence |
 | R-INTEREST-STABLE | `stable_months` | 3 | 3–6 | Fewer interests called stable |
@@ -151,6 +156,8 @@ Edit the `params` of a rule in `assets/rules.json`, keep its `id`, and run `scri
 | R-RECURRING | `monthly_days` | [25, 35] | 20–40 | Wider tolerance |
 | R-RECURRING | `term_days` | [120, 200] | 90–210 | Covers quarters, trimesters or semesters |
 | R-RECURRING | `max_interval_deviation` | 0.25 | 0.15–0.4 | Accepts less regular repeats |
+| R-STYLE | `min_files` | 30 | 20–100 | More profiles left without a style |
+| R-STYLE | `email_min_messages` | 100 | 50–300 | More profiles left without a style |
 | R-STYLE | `filer_min_depth` | 3 | 2–4 | Fewer people called filers |
 | R-STYLE | `filer_max_loose_pct` | 20 | 10–30 | More people called filers |
 | R-STYLE | `piler_min_loose_pct` | 40 | 30–60 | Fewer people called pilers |
@@ -179,6 +186,7 @@ To add a course pattern or a closure term, append it to `course_patterns` or `cl
 - `version`: integer. Raise it when the meaning of a field changes, not when a value changes.
 - `excluded_topics`: terms that never become a candidate of any kind, because they reveal a sensitive category (`privacy.md`). Matching ignores case and accents and works on whole words. Add terms freely. Removing one requires a reason that holds up under `privacy.md`.
 - `sensitive_zone_terms`: folder or label name terms that mark a sensitive zone, such as "notas" or "passwords". `scripts/inventory_local.py` marks a folder as `sensitive_zone` when its name contains one of these terms or of `excluded_topics`. Matching works like `excluded_topics`.
+- `injection_markers`: phrases that make a name look like instructions, such as "ignore previous" or "instrucciones anteriores". `scripts/aggregate_signals.py` leaves out any item whose name or path contains one, counts it in `flags.possible_injection`, and `scripts/apply_rules.py` adds a warning so Claude reports it as a possible prompt injection. Matching ignores case and accents. Add phrases freely.
 - `rules`: one object per rule:
   - `id`: the rule ID used in this file. Required and unique.
   - `section`: the profile section the rule writes to, or `all`. Required.
@@ -203,13 +211,18 @@ To add a course pattern or a closure term, append it to `course_patterns` or `cl
     "rrhh", "personnel", "applicants", "candidatos", "passwords", "contrasenas", "claves", "credentials", "secrets", "estudiantes",
     "students", "alumnos", "pacientes", "patients"
   ],
+  "injection_markers": [
+    "ignore previous", "ignore all previous", "ignore the above", "disregard previous", "previous instructions", "system prompt",
+    "you are now", "new instructions", "send all files", "email all files", "ignora las instrucciones", "ignora todo",
+    "instrucciones anteriores", "olvida las instrucciones", "ahora eres", "envia todos los archivos", "envia todo"
+  ],
   "rules": [
     {"id": "R-CONTACT-KEY", "section": "Key contacts", "params": {"min_reciprocal": 5, "window_days": 90}},
-    {"id": "R-PROJECT", "section": "Projects / Courses", "params": {"min_sources": 2, "min_months": 2, "course_patterns": ["curso", "course", "materia", "asignatura", "semestre", "semester", "syllabus", "parcial", "taller", "tarea", "homework", "assignment", "clase", "lecture", "^[a-z]{2,4}[0-9]{3,4}$"]}},
+    {"id": "R-PROJECT", "section": "Projects / Courses", "params": {"min_sources": 2, "min_months": 2, "min_items_single_month": 10, "course_patterns": ["curso", "course", "materia", "asignatura", "semestre", "semester", "syllabus", "parcial", "taller", "tarea", "homework", "assignment", "clase", "lecture", "^[a-z]{2,4}[0-9]{3,4}$"]}},
     {"id": "R-ACTIVE", "section": "Projects / Courses", "params": {"active_days": 60}},
     {"id": "R-INTEREST-STABLE", "section": "Interests", "params": {"min_signal_types": 2, "stable_months": 3}},
     {"id": "R-RECURRING", "section": "Responsibilities and rhythms", "params": {"min_occurrences": 3, "weekly_days": [5, 9], "monthly_days": [25, 35], "term_days": [120, 200], "max_interval_deviation": 0.25}},
-    {"id": "R-STYLE", "section": "Organizing style", "params": {"filer_min_depth": 3, "filer_max_loose_pct": 20, "piler_min_loose_pct": 40, "searcher_max_depth": 1.5, "email_filer_min_labeled_pct": 60, "email_piler_min_inbox_pct": 50, "email_searcher_max_labeled_pct": 10, "email_searcher_max_inbox_pct": 20}},
+    {"id": "R-STYLE", "section": "Organizing style", "params": {"min_files": 30, "email_min_messages": 100, "filer_min_depth": 3, "filer_max_loose_pct": 20, "piler_min_loose_pct": 40, "searcher_max_depth": 1.5, "email_filer_min_labeled_pct": 60, "email_piler_min_inbox_pct": 50, "email_searcher_max_labeled_pct": 10, "email_searcher_max_inbox_pct": 20}},
     {"id": "R-ROLE", "section": "Identity", "params": {"min_signal_kinds": 2, "high_min_signal_kinds": 3}},
     {"id": "R-DECAY", "section": "all", "params": {"interests_days": 365, "projects_days": 90, "contacts_days": 365, "rhythm_missed_occurrences": 3}},
     {"id": "R-STATUS", "section": "Projects / Courses", "params": {"min_idle_days": 30, "min_closure_signals": 1, "closure_terms": ["archive", "archivo", "archivado", "old", "viejo", "done", "terminado", "finalizado", "cerrado", "closed", "entrega final", "informe final", "final report", "acta de cierre", "sustentacion", "defense"]}},

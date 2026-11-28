@@ -14,6 +14,11 @@
     "rrhh", "personnel", "applicants", "candidatos", "passwords", "contrasenas", "claves", "credentials", "secrets", "estudiantes",
     "students", "alumnos", "pacientes", "patients"
   ],
+  "injection_markers": [
+    "ignore previous", "ignore all previous", "ignore the above", "disregard previous", "previous instructions", "system prompt",
+    "you are now", "new instructions", "send all files", "email all files", "ignora las instrucciones", "ignora todo",
+    "instrucciones anteriores", "olvida las instrucciones", "ahora eres", "envia todos los archivos", "envia todo"
+  ],
   "rules": [
     {
       "id": "R-CONTACT-KEY",
@@ -29,6 +34,7 @@
       "params": {
         "min_sources": 2,
         "min_months": 2,
+        "min_items_single_month": 10,
         "course_patterns": ["curso", "course", "materia", "asignatura", "semestre", "semester", "syllabus", "parcial", "taller", "tarea", "homework", "assignment", "clase", "lecture", "^[a-z]{2,4}[0-9]{3,4}$"]
       }
     },
@@ -62,6 +68,8 @@
       "id": "R-STYLE",
       "section": "Organizing style",
       "params": {
+        "min_files": 30,
+        "email_min_messages": 100,
         "filer_min_depth": 3,
         "filer_max_loose_pct": 20,
         "piler_min_loose_pct": 40,

@@ -14,7 +14,8 @@ Usage:
                             [--defaults defaults.json] [--rules ../assets/rules.json]
 
 --months and --max-items default to local.files_window_months and local.max_items in
-scripts/defaults.json. Sensitive zones are folders whose name contains a term from
+scripts/defaults.json. Copied-in files that share a creation day, at least local.migration_min_files
+of them, are treated as a moved collection of the person's own files (`migrated: true`). Sensitive zones are folders whose name contains a term from
 `sensitive_zone_terms` or `excluded_topics` in assets/rules.json.
 
 Exit codes: 0 finished, 1 folder missing or defaults/rules unreadable, 2 output could not be written.
@@ -47,16 +48,21 @@ SAMPLE_SEED = 0              # A fixed seed makes sampling reproducible.
 NOISE_DIRS = {
     # Development artifacts
     "node_modules", ".git", ".svn", ".hg", "__pycache__", ".venv", "venv", ".tox",
-    ".mypy_cache", ".pytest_cache", ".idea", ".vscode", "build", "dist", "target",
+    ".mypy_cache", ".pytest_cache", ".idea", ".vscode",
     # Windows
-    "appdata", "$recycle.bin", "system volume information", "windows", "program files",
-    "program files (x86)", "programdata",
+    "appdata", "$recycle.bin", "system volume information",
     # macOS
     ".trash", ".spotlight-v100", ".fseventsd",
     # Linux
     ".cache", ".config", ".local", "snap",
 }
 NOISE_DIR_SUFFIXES = (".app", ".photoslibrary")
+# Build output is noise only next to a software project marker; a "build" folder of an architect is work.
+BUILD_DIRS = {"build", "dist", "target"}
+PROJECT_MARKERS = ("package.json", "pyproject.toml", "setup.py", "pom.xml", "build.gradle", "Cargo.toml",
+                   "Makefile", "CMakeLists.txt", ".git")
+# System folders are noise only at the top of a drive, not when a user names a folder "Windows".
+DRIVE_ROOT_DIRS = {"windows", "program files", "program files (x86)", "programdata"}
 SYNC_NAMES = {"onedrive", "dropbox", "google drive", "my drive", "icloud drive", "iclouddrive"}
 SYNC_PREFIXES = ("onedrive - ",)
 SYNC_MARKERS = (".dropbox", ".dropbox.cache", ".tmp.drivedownload")
@@ -153,9 +159,13 @@ def is_synced(name: str, abspath: str) -> bool:
 
 
 def dir_noise(name: str, rel: str, depth: int, abspath: str, st: os.stat_result,
-              sensitive: set[str]) -> str | None:
+              sensitive: set[str], root_is_drive: bool = False) -> str | None:
     low = name.lower()
     if low in NOISE_DIRS or low.endswith(NOISE_DIR_SUFFIXES) or rel.lower().endswith("library/caches"):
+        return "system_folder"
+    if low in BUILD_DIRS and any(os.path.lexists(os.path.join(os.path.dirname(abspath), m)) for m in PROJECT_MARKERS):
+        return "system_folder"
+    if low in DRIVE_ROOT_DIRS and depth == 1 and root_is_drive:
         return "system_folder"
     if depth == 1 and low == "library" and os.path.isdir(os.path.join(abspath, "Application Support")):
         return "system_folder"
@@ -224,6 +234,7 @@ class Inventory:
         self.errors: list[dict] = []
         self.excluded = 0
         self.visited: set[tuple[int, int]] = set()
+        self.root_is_drive = root.parent == root
 
     def error(self, rel: str, kind: str, detail: str) -> None:
         self.errors.append({"path": rel or ".", "type": kind, "detail": detail})
@@ -289,7 +300,7 @@ class Inventory:
         item = base_item(rel, "folder", name, parent, st)
         item["depth"] = depth
         item["by_user"] = not received
-        noise = dir_noise(name, rel, depth, abspath, st, self.sensitive)
+        noise = dir_noise(name, rel, depth, abspath, st, self.sensitive, self.root_is_drive)
         if noise:
             item["noise"] = noise
             item["direct_files"] = None  # noise folders are counted, never listed
@@ -307,7 +318,30 @@ class Inventory:
         item["size_bytes"] = st.st_size
         item["noise"] = file_noise(name, st)
         item["version_of"] = version_of(name)
+        item["migrated"] = False
         self.files.append(item)
+
+    def mark_migrations(self, min_files: int) -> int:
+        """Files copied in on the same day, in bulk and outside Downloads, are a moved collection.
+
+        A new computer or a restored backup gives every file a fresh creation date and keeps its old
+        modification date, so all of them would look received. Treat them as the person's own.
+        """
+        received_root = self.root.name.lower() in RECEIVED_DIRS
+        groups: dict[str, list[dict]] = {}
+        for it in self.files:
+            top = it["id"].split("/", 1)[0].lower() if "/" in it["id"] else ""
+            if it["action"] != "received" or it["by_user"] or received_root or top in RECEIVED_DIRS:
+                continue
+            if it["created"]:
+                groups.setdefault(it["created"][:10], []).append(it)
+        moved = 0
+        for same_day in groups.values():
+            if len(same_day) >= min_files:
+                for it in same_day:
+                    it["by_user"], it["action"], it["migrated"] = True, "modified", True
+                moved += len(same_day)
+        return moved
 
     def mark_duplicates(self) -> None:
         groups: dict[tuple[str, int], list[dict]] = {}
@@ -368,6 +402,7 @@ def main(argv: list[str] | None = None) -> int:
         rules = json.loads(Path(args.rules).read_text(encoding="utf-8"))
         months = args.months if args.months is not None else int(local["files_window_months"])
         max_items = args.max_items if args.max_items is not None else int(local["max_items"])
+        migration_min = int(local["migration_min_files"])
         sensitive = {t for term in rules.get("sensitive_zone_terms", []) + rules.get("excluded_topics", [])
                      for t in tokens(term)}
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -379,6 +414,7 @@ def main(argv: list[str] | None = None) -> int:
 
     inv = Inventory(root, out, months, args.exclude, sensitive)
     inv.run()
+    inv.mark_migrations(migration_min)
     inv.mark_duplicates()
     sampled = inv.sample(max_items)
 

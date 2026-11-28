@@ -13,6 +13,14 @@ Noise: items whose `noise` is not null never count toward identity, tokens, cont
 attention, weight or activity. They are counted in `noise_counts`. Items marked
 `automated` are also counted as tools.
 
+Safety, applied before anything is counted:
+- Items whose name or path contains a phrase from `injection_markers` (assets/rules.json)
+  are left out entirely and counted in `flags.possible_injection`. Report them to the person.
+- Words from `excluded_topics` never become tokens, topics, patterns or role signals.
+- Addresses at a domain in `email.free_mail_domains` (scripts/defaults.json) are replaced by
+  stable pseudonyms such as person-1@gmail.com before contacts are computed.
+- Free text copied into the output (folder names, patterns) is cut to 40 characters.
+
 Output schema (dates are YYYY-MM-DD, months are YYYY-MM):
 {
   "environment": str, "env_type": "email|local|cloud", "window": {"from", "to"},
@@ -42,18 +50,21 @@ Output schema (dates are YYYY-MM-DD, months are YYYY-MM):
   "extensions": {ext: int},           # own items only
   "grouping": {"avg_depth": float, "loose_files_pct": float, "top_folders": [{"folder", "files"}],
                "labels_used": int, "labeled_pct": float | null, "inbox_pct": float | null,
-               "folder_count": int},
+               "folder_count": int, "files": int, "messages": int},
+  "sensitive_zones": [{"path": str, "kind": "third_party|excluded_personal"}],
+  "flags": {"possible_injection": int, "suppressed_sensitive_terms": int},
   "attention": {"starred": int, "viewed_not_owned": int, "repeated_modifications": int, "replied": int},
   "weight": {"bytes_by_folder": {folder: int}, "bytes_by_ext": {ext: int}},
   "tools": [{"sender_or_app": str, "count": int}],
-  "role_signals": [{"kind": "domain|tool|folder_taxonomy|recipient_pattern", "value": str, "level": "N0|N1"}],
+  "role_signals": [{"kind": "domain|tool|folder_taxonomy|recipient_pattern|sensitive_zone", "value": str,
+                    "level": "N0|N1"}],
   "monthly_activity": {month: int},   # items the user acted on
   "noise_counts": {reason: int},
   "warnings": {"items_missing_optional": int, "fields": {field: int}, "items_without_date": int}
 }
 
 Percentages (`*_pct`) run from 0 to 100.
-Exit codes: 0 finished, 1 invalid input, 2 output could not be written.
+Exit codes: 0 finished, 1 invalid input or unreadable rules/defaults, 2 output could not be written.
 """
 
 from __future__ import annotations
@@ -73,8 +84,10 @@ MAX_TOKENS = 500       # Tokens kept in the output, most frequent first.
 MAX_TOPICS = 200       # Topics kept in the output.
 TOP_FOLDERS = 10       # Folders listed in grouping.top_folders.
 MIN_TOKEN_LENGTH = 3   # Shorter tokens are dropped, except course codes.
+MAX_FREE_TEXT = 40     # Characters of free text (folder names, patterns) copied into the output.
 
 DEFAULT_RULES = Path(__file__).resolve().parent.parent / "assets" / "rules.json"
+DEFAULT_DEFAULTS = Path(__file__).resolve().parent / "defaults.json"
 REQUIRED_TOP = ("environment", "env_type", "window", "items")
 REQUIRED_ITEM = ("id", "kind", "name", "path", "by_user", "action", "counterparts", "noise")
 OPTIONAL_ITEM = ("ext", "created", "modified", "thread_id", "size_bytes")
@@ -173,6 +186,11 @@ def pattern_of(text: str) -> str:
     return collapsed
 
 
+def raw_words(text: str) -> list[str]:
+    """Lowercase words without accents, nothing dropped."""
+    return [w for w in re.split(r"[^a-z0-9]+", strip_accents(text).lower()) if w]
+
+
 def domain_of(counterpart: str) -> str:
     return counterpart.rsplit("@", 1)[-1].lower()
 
@@ -245,41 +263,114 @@ def load(path: Path) -> dict:
     return data
 
 
-def load_rules(path: Path) -> dict[str, dict]:
+def load_rules(path: Path) -> dict:
+    """Rule params by ID under "params", plus the safety lists of rules.json."""
     try:
         rules = json.loads(path.read_text(encoding="utf-8"))
-        return {r["id"]: r.get("params", {}) for r in rules["rules"]}
+        out = {"params": {r["id"]: r.get("params", {}) for r in rules["rules"]}}
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise InputError(f"cannot read rules from {path}: {exc}")
+    for key in ("excluded_topics", "sensitive_zone_terms", "injection_markers"):
+        out[key] = rules.get(key, [])
+    if not out["excluded_topics"] or not out["injection_markers"]:
+        raise InputError(f"{path} defines no excluded_topics or injection_markers")
+    return out
+
+
+def load_free_mail(path: Path) -> set[str]:
+    try:
+        domains = json.loads(path.read_text(encoding="utf-8"))["email"]["free_mail_domains"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise InputError(f"cannot read email.free_mail_domains from {path}: {exc}")
+    if not domains:
+        raise InputError(f"{path} defines no email.free_mail_domains")
+    return {d.lower() for d in domains}
+
+
+def clip(text: str) -> str:
+    return text if len(text) <= MAX_FREE_TEXT else text[: MAX_FREE_TEXT - 1] + "…"
 
 
 # ---------- aggregation ----------
 
 class Aggregator:
-    def __init__(self, data: dict, rules: dict[str, dict]):
+    def __init__(self, data: dict, rules: dict, free_mail: set[str] | None = None):
         self.data = data
         self.env_type = data["env_type"]
-        self.closure_terms = [strip_accents(t).lower() for t in rules.get("R-STATUS", {}).get("closure_terms", [])]
-        self.recurring_params = rules.get("R-RECURRING", {})
+        params = rules.get("params", {})
+        self.closure_terms = [strip_accents(t).lower() for t in params.get("R-STATUS", {}).get("closure_terms", [])]
+        self.recurring_params = params.get("R-RECURRING", {})
+        self.excluded = {strip_accents(t).lower() for t in rules.get("excluded_topics", [])}
+        self.zone_terms = {strip_accents(t).lower() for t in rules.get("sensitive_zone_terms", [])}
+        self.markers = [" ".join(raw_words(m)) for m in rules.get("injection_markers", [])]
+        self.free_mail = free_mail or set()
         env = str(data["environment"])
         self.user_domain = domain_of(env) if "@" in env else None
         self.warnings = {"items_missing_optional": 0, "fields": Counter(), "items_without_date": 0}
+        self.flags = {"possible_injection": 0, "suppressed_sensitive_terms": 0}
+        self.suppressed: set[str] = set()
         self.noise_counts: Counter = Counter()
         self.tools: Counter = Counter()
+        self.zones: list[dict] = []
         self.signal: list[dict] = []
         for it in data["items"]:
             lack = [k for k in OPTIONAL_ITEM if k not in it]
             if lack:
                 self.warnings["items_missing_optional"] += 1
                 self.warnings["fields"].update(lack)
+            if self.looks_like_injection(it):
+                self.flags["possible_injection"] += 1
+                continue
             if it.get("noise"):
                 self.noise_counts[it["noise"]] += 1
                 if it["noise"] == "automated":
                     self.count_tool(it)
+                if it["noise"] == "sensitive_zone":
+                    self.add_zone(it)
                 continue
             if it["kind"] in {"message", "file"} and item_day(it) is None:
                 self.warnings["items_without_date"] += 1
-            self.signal.append(it)
+            self.signal.append(self.pseudonymize(it))
+        self.flags["suppressed_sensitive_terms"] = len(self.suppressed)
+
+    # safety
+    def looks_like_injection(self, it: dict) -> bool:
+        text = " ".join(raw_words(" ".join([str(it.get("name") or "")] + segments(it))))
+        return any(m and m in text for m in self.markers)
+
+    def pseudonymize(self, it: dict) -> dict:
+        cps = it.get("counterparts") or []
+        if not any(domain_of(cp) in self.free_mail and not cp.lower().startswith("person-") for cp in cps):
+            return it
+        it = dict(it)
+        it["counterparts"] = [self.pseudonym(cp) for cp in cps]
+        return it
+
+    def pseudonym(self, address: str) -> str:
+        address = address.lower()
+        dom = domain_of(address)
+        if dom not in self.free_mail or address.startswith("person-"):
+            return address
+        if not hasattr(self, "_aliases"):
+            personal = sorted({cp.lower() for i in self.data["items"] for cp in (i.get("counterparts") or [])
+                               if domain_of(cp) in self.free_mail and not cp.lower().startswith("person-")})
+            self._aliases = {a: f"person-{n}@{domain_of(a)}" for n, a in enumerate(personal, 1)}
+        return self._aliases[address]
+
+    def clean(self, words: list[str]) -> list[str]:
+        """Drop words from excluded_topics, remembering how many distinct ones were dropped."""
+        kept = []
+        for w in words:
+            if w in self.excluded:
+                self.suppressed.add(w)
+            else:
+                kept.append(w)
+        return kept
+
+    def add_zone(self, it: dict) -> None:
+        words = set(raw_words(str(it.get("name") or "")))
+        kind = "excluded_personal" if words & self.excluded else "third_party"
+        self.zones.append({"path": str(it.get("id")), "kind": kind})
 
     def count_tool(self, it: dict) -> None:
         for cp in it.get("counterparts") or []:
@@ -360,16 +451,15 @@ class Aggregator:
     def tokens(self) -> list[dict]:
         acc: dict[str, dict] = {}
         for it in self.signal:
-            day = item_day(it)
+            days = self.item_days(it)
             hits = self.closure_hits(it)
             for source, key, text in self.token_contributions(it):
-                for tok in set(tokenize(text)):
+                for tok in set(self.clean(tokenize(text))):
                     t = acc.setdefault(tok, {"keys": set(), "sources": set(), "days": set(), "closure": set()})
                     t["keys"].add(key)
                     t["sources"].add(source)
                     t["closure"] |= hits
-                    if day:
-                        t["days"].add(day)
+                    t["days"] |= days
         order = ["subjects", "filenames", "folders", "labels"]
         result = []
         for tok, t in acc.items():
@@ -401,7 +491,7 @@ class Aggregator:
             chosen = it["by_user"] or not self.user_domain or not any(
                 domain_of(cp) == self.user_domain for cp in it.get("counterparts") or [])
             day = item_day(it)
-            for tok in set(tokenize(stem(str(it.get("name") or "")))):
+            for tok in set(self.clean(tokenize(stem(str(it.get("name") or ""))))):
                 t = acc.setdefault(tok, {"types": set(), "days": set(), "chosen": False})
                 t["types"].add(kind)
                 t["chosen"] |= chosen
@@ -434,6 +524,10 @@ class Aggregator:
             if not it["by_user"] or it.get("action") not in OUT_ACTIONS or it["kind"] not in {"message", "file"}:
                 continue
             day, pat = item_day(it), pattern_of(str(it.get("name") or ""))
+            words = pat.replace("#", " ").split()
+            if len(self.clean(words)) < len(words):
+                continue
+            pat = clip(pat)
             if day and pat.replace("#", "").strip():
                 groups[pat].add(day)
         result = []
@@ -473,6 +567,8 @@ class Aggregator:
             "inbox_pct": pct(sum(1 for it in messages if isinstance(it.get("path"), list)
                                  and any(str(p).lower() in INBOX_LABELS for p in it["path"])), len(messages)),
             "folder_count": sum(1 for it in self.signal if it["kind"] == "folder" and it["id"] != "."),
+            "files": len(files),
+            "messages": len(messages),
         }
 
     def attention(self) -> dict:
@@ -520,9 +616,13 @@ class Aggregator:
         if self.user_domain:
             out.append({"kind": "domain", "value": self.user_domain, "level": "N0"})
         out += [{"kind": "tool", "value": t["sender_or_app"], "level": "N0"} for t in tools[:5]]
-        if grouping["top_folders"]:
-            names = ", ".join(f["folder"] for f in grouping["top_folders"][:5])
-            out.append({"kind": "folder_taxonomy", "value": names, "level": "N0"})
+        names = [clip(f["folder"]) for f in grouping["top_folders"][:5]
+                 if len(self.clean(raw_words(f["folder"]))) == len(raw_words(f["folder"]))]
+        if names:
+            out.append({"kind": "folder_taxonomy", "value": ", ".join(names), "level": "N0"})
+        third_party = [clip(z["path"].rsplit("/", 1)[-1]) for z in self.zones if z["kind"] == "third_party"]
+        if third_party:
+            out.append({"kind": "sensitive_zone", "value": ", ".join(third_party[:5]), "level": "N0"})
         contacts = relationships["contacts"]
         if contacts:
             threads = sum(c["initiated_by_user"] for c in contacts)
@@ -534,11 +634,18 @@ class Aggregator:
             out.append({"kind": "recipient_pattern", "value": value, "level": "N1"})
         return out
 
+    def item_days(self, it: dict) -> set[date]:
+        """The action date, plus both file dates, so a file worked on over time counts in each month."""
+        days = {item_day(it)}
+        if it["kind"] == "file":
+            days |= {parse_day(it.get("created")), parse_day(it.get("modified"))}
+        return {d for d in days if d}
+
     def run(self) -> dict:
         relationships = self.relationships()
         grouping = self.grouping()
         tools = [{"sender_or_app": k, "count": v} for k, v in self.tools.most_common()]
-        return {
+        result = {
             "environment": self.data["environment"],
             "env_type": self.env_type,
             "window": self.data["window"],
@@ -554,9 +661,13 @@ class Aggregator:
             "tools": tools,
             "role_signals": self.role_signals(relationships, grouping, tools),
             "monthly_activity": self.monthly_activity(),
+            "sensitive_zones": self.zones,
             "noise_counts": dict(self.noise_counts),
             "warnings": {**self.warnings, "fields": dict(self.warnings["fields"])},
         }
+        self.flags["suppressed_sensitive_terms"] = len(self.suppressed)
+        result["flags"] = self.flags
+        return result
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -564,6 +675,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("signals")
     ap.add_argument("--out", help="default: <input name>.aggregate.json next to the input")
     ap.add_argument("--rules", default=str(DEFAULT_RULES), help="default: ../assets/rules.json")
+    ap.add_argument("--defaults", default=str(DEFAULT_DEFAULTS), help="default: scripts/defaults.json")
     args = ap.parse_args(argv)
 
     src = Path(args.signals)
@@ -571,11 +683,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         data = load(src)
         rules = load_rules(Path(args.rules))
+        free_mail = load_free_mail(Path(args.defaults))
     except InputError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    result = Aggregator(data, rules).run()
+    result = Aggregator(data, rules, free_mail).run()
     try:
         out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     except OSError as exc:
@@ -586,6 +699,9 @@ def main(argv: list[str] | None = None) -> int:
           f"{len(result['relationships']['contacts'])} contacts, {len(result['recurring'])} recurring, "
           f"{sum(result['noise_counts'].values())} noise, {w['items_missing_optional']} items with warnings -> {out}",
           file=sys.stderr)
+    if result["flags"]["possible_injection"]:
+        print(f"warning: {result['flags']['possible_injection']} items look like a prompt injection and were "
+              f"left out. Report them to the person.", file=sys.stderr)
     return 0
 
 

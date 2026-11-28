@@ -76,6 +76,13 @@ Column values:
 | `inactive` | Status column of Projects / Courses, or `(inactive)` after the first cell in other sections | No signal past the limit in `inference-rules.md` |
 | `discarded` | Implied for every row in Rejected | The person said no. Do not propose it again |
 
+## Rendering and writing
+
+`scripts/render_profile.py` produces the draft and the diff in these formats, so nobody builds the tables by hand.
+
+- `draft` mode reads `candidates-<environment>.json`, optionally the aggregate and the current profile, and writes `profile-<environment>.draft.md` and, when a profile exists, `profile-<environment>.diff.md`. It never writes inside `profiles/`. Cells the scripts cannot know are written as `—` for Claude and the person to fill.
+- `write` mode runs only after the person confirms. It moves the current profile to `history/` as described below, writes the draft as the new profile, and deletes the working files it is given. It refuses a draft that still holds the role placeholder, or whose `environment` does not match the profile name.
+
 ## History
 
 - Before writing a confirmed new version, move the current file to `profiles/history/profile-<environment>_YYYY-MM-DD.md`, using the date of its own `updated` field.

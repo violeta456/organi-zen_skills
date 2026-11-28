@@ -66,6 +66,7 @@ Where a file sits says what state it is in, not only what it is about ([Barreau 
 - Acquired: any file inside Downloads. Set `by_user: false`, with `action: "received"` while it is untouched and `action: "modified"` once it was edited there. Editing a file in Downloads shows attention, not ownership.
 - Adopted: a file that came from outside and was later moved out of Downloads into a structured folder. Treat it as the person's own, because moving it into their own structure is a choice.
 - Copied in: a creation date later than the modification date. Likely received or copied from another device. It counts as own only if it was later modified.
+- Moved collection: at least 20 copied-in files (`default`, `local.migration_min_files`) that share a creation day, outside Downloads. A new computer or a restored backup copies everything at once, so these files are the person's own. The inventory sets `by_user: true` and `migrated: true` on them.
 - The internet origin mark (the Windows `Zone.Identifier` stream, the macOS quarantine attribute) may be used only as a yes-or-no flag. Check whether it exists. Never read its value. `privacy.md` explains why.
 
 ## File names
@@ -83,10 +84,10 @@ Mark noise in `noise`. Do not delete it. For a noise folder, write a single `fol
 
 | Noise | Examples | `noise` |
 |---|---|---|
-| Windows system folders | `AppData`, `$Recycle.Bin`, `System Volume Information`, `Windows`, `Program Files`, `ProgramData` | `system_folder` |
+| Windows system folders | `AppData`, `$Recycle.Bin`, `System Volume Information`. `Windows`, `Program Files` and `ProgramData` only at the top of a drive, so a user folder named "Windows" stays signal | `system_folder` |
 | macOS system folders | `Library`, `.Trash`, `.Spotlight-V100`, `.fseventsd`, app bundles (`*.app`), photo library packages (count their size only) | `system_folder` |
 | Linux system folders | `.cache`, `.config`, `.local`, `.local/share/Trash`, `snap`, other hidden folders in the home directory | `system_folder` |
-| Development artifacts | `node_modules`, `.git`, `.venv`, `venv`, `__pycache__`, `build`, `dist`, `target`, `.idea`, `.vscode` | `system_folder` |
+| Development artifacts | `node_modules`, `.git`, `.venv`, `venv`, `__pycache__`, `.idea`, `.vscode`. `build`, `dist` and `target` only next to a project marker such as `package.json`, `pyproject.toml`, `pom.xml` or `.git`, so an architect's `build` folder stays signal | `system_folder` |
 | Caches and temporary files | `Thumbs.db`, `desktop.ini`, `.DS_Store`, `._*`, `~$*`, `*.tmp`, `*.part`, `*.crdownload` | `temp_file` |
 | Installers | `*.exe`, `*.msi`, `*.dmg`, `*.pkg`, `*.deb`, `*.iso` in Downloads | `installer` |
 | Duplicates | Same name and size in another folder. The most recently modified copy stays signal | `duplicate` |

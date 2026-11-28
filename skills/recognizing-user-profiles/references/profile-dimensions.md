@@ -209,6 +209,7 @@ A collector may add fields for its environment. The scripts ignore fields they d
 | `depth` | folders | Levels below the environment root. The root is `0`. |
 | `direct_files` | folders | Files directly inside the folder, of any age. `null` for a noise folder or a folder that could not be read. |
 | `version_of` | files | The base name the file is a version of, such as `informe.docx` for `informe_v2.docx`, `informe_final.docx`, `informe (2).docx` or `Copy of informe.docx`. `null` otherwise. |
+| `migrated` | files | `true` for a file in a moved collection: copied in on the same day as many others, outside Downloads, and so counted as the person's own (see `signals-local.md`). `false` otherwise. |
 
 A local file item, as written by the inventory:
 

@@ -198,6 +198,26 @@ class AggregateTest(unittest.TestCase):
         self.assertIsNone(r["relationships"]["internal_external_ratio"])
         self.assertEqual(r["relationships"]["contacts"], [])
 
+    def test_file_months_use_both_dates(self):
+        data = local_signals()
+        for it in data["items"]:
+            if it["id"] == "Tesis/capitulo_tesis.docx":
+                it["modified"] = "2026-08-01T10:00:00"
+        _, r, _ = self.run_agg(data)
+        self.assertEqual(self.tokens(r)["tesis"]["months_active"], 4)
+
+    def test_counts_and_sensitive_zone_role_signal(self):
+        data = local_signals()
+        data["items"].append(item("Docencia/Estudiantes", "folder", "Estudiantes", "Docencia", None, True,
+                                  noise="sensitive_zone"))
+        data["items"].append(item("Iglesia", "folder", "Iglesia", "", None, True, noise="sensitive_zone"))
+        _, r, _ = self.run_agg(data)
+        self.assertEqual((r["grouping"]["files"], r["grouping"]["messages"]), (5, 0))
+        self.assertIn({"path": "Docencia/Estudiantes", "kind": "third_party"}, r["sensitive_zones"])
+        self.assertIn({"path": "Iglesia", "kind": "excluded_personal"}, r["sensitive_zones"])
+        zone = [s for s in r["role_signals"] if s["kind"] == "sensitive_zone"]
+        self.assertEqual(zone, [{"kind": "sensitive_zone", "value": "Estudiantes", "level": "N0"}])
+
     # tokenizer
 
     def test_tokenizer(self):

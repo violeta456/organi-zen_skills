@@ -245,6 +245,32 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(items["Iglesia"]["noise"], "sensitive_zone")
         self.assertNotIn("Iglesia/boletin.pdf", items)
 
+    def test_bulk_copied_folder_counts_as_own(self):
+        moved = self.root / "Backup" / "Proyecto antiguo"
+        for i in range(25):
+            write(moved / f"doc_{i:02d}.docx", f"v{i}", age_days=200 + i)
+        _, data, _ = self.run_inventory()
+        items = self.items(data)
+        sample = items.get("Backup/Proyecto antiguo/doc_00.docx")
+        if inv.birth_time(os.lstat(moved / "doc_00.docx")) is None:
+            self.skipTest("this file system keeps no creation dates")
+        self.assertTrue(sample["by_user"])
+        self.assertTrue(sample["migrated"])
+        self.assertEqual(sample["action"], "modified")
+        self.assertFalse(items["Downloads/paper.pdf"]["by_user"])  # Downloads never migrates
+
+    def test_build_folder_is_noise_only_in_a_software_project(self):
+        write(self.root / "Arquitectura" / "build" / "plano.dwg")
+        write(self.root / "Codigo" / "package.json", "{}")
+        write(self.root / "Codigo" / "build" / "bundle.js")
+        write(self.root / "Windows" / "notas_viaje.txt")
+        _, data, _ = self.run_inventory()
+        items = self.items(data)
+        self.assertIsNone(items["Arquitectura/build"]["noise"])
+        self.assertIn("Arquitectura/build/plano.dwg", items)
+        self.assertEqual(items["Codigo/build"]["noise"], "system_folder")
+        self.assertIsNone(items["Windows"]["noise"])  # only a drive's own Windows folder is noise
+
     def test_rules_without_terms_exit_1(self):
         empty = self.tmp / "rules.json"
         empty.write_text(json.dumps({"version": 1, "rules": []}), encoding="utf-8")

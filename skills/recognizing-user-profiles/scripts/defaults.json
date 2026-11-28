@@ -25,7 +25,8 @@
   },
   "local": {
     "files_window_months": 12,
-    "max_items": 50000
+    "max_items": 50000,
+    "migration_min_files": 20
   },
   "cloud": {
     "files_window_months": 12,
