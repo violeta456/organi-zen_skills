@@ -7,6 +7,7 @@ The dimensions are defined in `profile-dimensions.md`. The signals for each envi
 ## Contents
 
 - [Profile type](#profile-type)
+- [Who infers what](#who-infers-what)
 - [Targets](#targets)
 - [Order of recognition](#order-of-recognition)
 - [Describe, never judge](#describe-never-judge)
@@ -25,6 +26,22 @@ Set `profile_type` in Phase 1 as a starting hypothesis, from N0 structure only: 
 
 When the structure points to two types with similar weight, choose `mixed`. Choosing one would hide the other area.
 
+## Who infers what
+
+Some cells come from a rule in `scripts/apply_rules.py`. The rest need judgment: Claude proposes them from the candidates, always as `[NEEDS VALIDATION]` or `[NEEDS CLARIFICATION]`, and the person decides. Every target below repeats this in its "Inferred by" line.
+
+| Target | Script rule | Claude, validated by the person |
+|---|---|---|
+| Role | R-ROLE gathers the signals and decides the confidence | Names the function, the organization and since when |
+| Stage | — | All of it |
+| Focus | — | All of it, from the project candidates |
+| Projects and courses | R-PROJECT, R-ACTIVE, R-STATUS, R-DECAY | Where it lives |
+| Interests | R-INTEREST-STABLE, R-DECAY | Scope and "Use when organizing" |
+| Key contacts | R-CONTACT-KEY, R-DECAY | Name or role, relationship and why it matters |
+| Organizing style | R-STYLE | Naming habits, and a description per area when areas differ |
+| Responsibilities and rhythms | R-RECURRING, R-DECAY | Term or fiscal calendars that no repeated name shows |
+| Sensitive zones | `inventory_local.py` and `aggregate_signals.py` mark them | The kind of data, never its content |
+
 ## Targets
 
 ### Role
@@ -35,6 +52,7 @@ When the structure points to two types with similar weight, choose `mixed`. Choo
 - Recognize a function, such as "undergraduate student" or "accounts payable analyst", not a job title copied from a signature.
 - Write one row per role. A student who is also a teaching assistant has two rows, because each can be confirmed or rejected on its own.
 - Never infer a role from one signal. A university domain alone fits a student, a professor and an administrator.
+- Inferred by: R-ROLE counts the signal kinds and sets the confidence. Claude names the role, because no rule can turn a domain and a folder taxonomy into a function. A signature read at N3 enters through `apply_rules.py --signature`.
 
 ### Stage
 
@@ -43,6 +61,7 @@ When the structure points to two types with similar weight, choose `mixed`. Choo
 - Fed by: time (when areas appeared or stopped), production (what changed in what they make).
 - Examples: first year, thesis stage, onboarding in a new job, closing a contract, transition between roles.
 - A stage is a phase of the role, not of the person's life. Never infer age, family status or health from it.
+- Inferred by: Claude only, as `[NEEDS VALIDATION]`. No rule produces it.
 
 ### Focus
 
@@ -51,14 +70,16 @@ When the structure points to two types with similar weight, choose `mixed`. Choo
 - Fed by: vocabulary shared by several projects or courses, and file types that repeat across them.
 - A focus area is wider than a project and lasts longer. For example, "catalysis" spans a thesis, a lab course and a seminar.
 - No rule in `assets/rules.json` produces focus areas. Propose them from the project candidates, always as `[NEEDS VALIDATION]`. When the projects share no vocabulary, ask a `[NEEDS CLARIFICATION]` question instead.
+- Inferred by: Claude only.
 
 ### Projects and courses
 
 - Question: which bounded efforts does the person work on?
 - Section: Projects / Courses.
-- Fed by: production, grouping and time together.
+- Fed by: production, grouping and time together. Weight adds the project's share of stored space to its evidence, without changing its confidence.
 - A project or course has a beginning and, sooner or later, an end. That is what separates it from a focus area or a responsibility.
 - A course belongs to an academic term and has a code or a course word. Everything else is a project.
+- Inferred by: R-PROJECT (the line and whether it is a course), R-ACTIVE and R-STATUS (status), R-DECAY (inactive). Claude fills "Where it lives".
 
 ### Interests
 
@@ -69,6 +90,7 @@ When the structure points to two types with similar weight, choose `mixed`. Choo
 - Scope: `professional`, `academic` or `personal`. Type: `stable` or `temporary`.
 - Fill "Use when organizing" with a concrete hint for other skills, such as "keep newsletters on this topic under label Reading".
 - Never propose an interest in a category that `privacy.md` excludes.
+- Inferred by: R-INTEREST-STABLE (the line, stable or temporary). Claude fills Scope and "Use when organizing".
 
 ### Key contacts
 
@@ -77,6 +99,7 @@ When the structure points to two types with similar weight, choose `mixed`. Choo
 - Fed by: relationships, and reciprocity above all.
 - Name the relationship, such as supervisor, peer, client, student or provider, and why the contact matters for organizing, such as "reviews every thesis chapter".
 - What may be stored about a contact is decided in `privacy.md`.
+- Inferred by: R-CONTACT-KEY (who, from reciprocity). Claude proposes the relationship and why it matters, and the person approves storing the contact. Local folders have no contacts, because they keep no address metadata.
 
 ### Organizing style
 
@@ -87,6 +110,7 @@ When the structure points to two types with similar weight, choose `mixed`. Choo
 - Piler: keeps items in visible piles by recency or location, using them as reminders. Location carries meaning, so a pile is not disorder ([Malone, 1983](https://doi.org/10.1145/357423.357430)).
 - Searcher: keeps little structure and finds items through search. This works: people who do not file find email about as well as those who do ([Whittaker et al., CHI 2011](https://doi.org/10.1145/1978942.1979457)).
 - Style differs by tool and by area, and changes over time. Email users range from frequent filers to people who clean up every few months to people who never file ([Whittaker and Sidner, CHI 1996](https://www.chi1996.chistatic.hosting.acm.org/proceedings/papers/Whittaker/sw_txt.html)). When areas differ, describe each one.
+- Inferred by: R-STYLE (filer, piler, searcher or mixed). Claude adds naming habits and the per-area description.
 
 ### Responsibilities and rhythms
 
@@ -95,6 +119,7 @@ When the structure points to two types with similar weight, choose `mixed`. Choo
 - Fed by: time.
 - A responsibility is a recurring task, such as a monthly report or weekly meeting minutes. A rhythm is a calendar that shapes the work, such as academic terms or the fiscal year.
 - Unlike a project, a responsibility has no planned end.
+- Inferred by: R-RECURRING (tasks repeated under the same name pattern). Claude adds calendars, such as academic terms, that no repeated name shows.
 
 ### Sensitive zones
 

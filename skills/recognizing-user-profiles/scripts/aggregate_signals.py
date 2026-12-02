@@ -2,7 +2,7 @@
 """Aggregate signals-<environment>.json into the metrics that apply_rules.py reads.
 
 Works for any environment (email, local, cloud). The input schema is in
-references/profile-dimensions.md. The rules that read this output are in
+references/signals-format.md. The rules that read this output are in
 references/inference-rules.md.
 
 Usage:
@@ -47,7 +47,8 @@ Output schema (dates are YYYY-MM-DD, months are YYYY-MM):
     "months_active": int, "months": [month], "first_seen": date, "last_seen": date,
     "closure_signals": [str] }],      # closure terms from assets/rules.json seen with the token
   "topics": [{                        # candidate interests, from attention actions
-    "topic": str, "signal_types": [replied|starred|viewed|own_file],
+    "topic": str, "signal_types": [replied|starred|viewed|own_file|revisited],
+                                      # revisited: an own file modified in a later month than created
     "months_active": int, "last_seen": date,
     "obligatory": bool }],            # every signal came from material the user did not choose
   "recurring": [{"pattern": str, "period": "weekly|monthly|term",
@@ -80,13 +81,12 @@ import json
 import re
 import statistics
 import sys
-import unicodedata
 from collections import Counter, defaultdict
 from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from textnorm import matches, term_set  # noqa: E402
+from textnorm import matches, strip_accents, term_set, words as raw_words  # noqa: E402
 
 # Defaults. Change them here.
 MAX_TOKENS = 500       # Tokens kept in the output, most frequent first.
@@ -146,11 +146,6 @@ class InputError(Exception):
 
 # ---------- text ----------
 
-def strip_accents(text: str) -> str:
-    text = unicodedata.normalize("NFKD", text)
-    return "".join(c for c in text if not unicodedata.combining(c))
-
-
 def join_codes(text: str) -> str:
     """MAT-101 or MAT 101 -> MAT101, but not a word followed by a year."""
     def join(m: re.Match) -> str:
@@ -193,11 +188,6 @@ def pattern_of(text: str) -> str:
         words.append("#" if tok.isdigit() or tok in MONTH_WORDS or re.fullmatch(r"\d+[a-z]{0,2}", tok) else tok)
     collapsed = re.sub(r"(# ?)+", "# ", " ".join(words)).strip()
     return collapsed
-
-
-def raw_words(text: str) -> list[str]:
-    """Lowercase words without accents, nothing dropped."""
-    return [w for w in re.split(r"[^a-z0-9]+", strip_accents(text).lower()) if w]
 
 
 def domain_of(counterpart: str) -> str:
@@ -535,18 +525,19 @@ class Aggregator:
             if action in ATTENTION_ACTIONS:
                 kind = ATTENTION_ACTIONS[action]
             elif it["kind"] == "file" and it["by_user"]:
-                kind = "own_file"
+                # A file the person came back to in a later month is attention, not just production.
+                # Each file gives one type only, so two types always mean two different files.
+                kind = "revisited" if self.is_revisited(it) else "own_file"
             else:
                 continue
             chosen = it["by_user"] or not self.user_domain or not any(
                 domain_of(cp) == self.user_domain for cp in it.get("counterparts") or [])
-            day = item_day(it)
+            days = self.item_days(it)
             for tok in set(self.clean(tokenize(stem(str(it.get("name") or ""))))):
                 t = acc.setdefault(tok, {"types": set(), "days": set(), "chosen": False})
                 t["types"].add(kind)
                 t["chosen"] |= chosen
-                if day:
-                    t["days"].add(day)
+                t["days"] |= days
         result = [{
             "topic": tok,
             "signal_types": sorted(t["types"]),
@@ -683,6 +674,12 @@ class Aggregator:
                 value += f", {round(100 * ratio)}% internal"
             out.append({"kind": "recipient_pattern", "value": value, "level": "N1"})
         return out
+
+    @staticmethod
+    def is_revisited(it: dict) -> bool:
+        """Created and modified in different months: the person came back to the file."""
+        created, modified = parse_day(it.get("created")), parse_day(it.get("modified"))
+        return bool(created and modified and month(created) != month(modified))
 
     def item_days(self, it: dict) -> set[date]:
         """The action date, plus both file dates, so a file worked on over time counts in each month."""

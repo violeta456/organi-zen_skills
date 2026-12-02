@@ -17,6 +17,11 @@ def strip_accents(text: str) -> str:
     return "".join(c for c in text if not unicodedata.combining(c))
 
 
+def norm(text: str) -> str:
+    """Lowercase, no accents, no surrounding spaces. Used as a comparison key."""
+    return strip_accents(text).lower().strip()
+
+
 def words(text: str) -> list[str]:
     """Lowercase words without accents, in order, nothing dropped."""
     return [w for w in re.split(r"[^a-z0-9]+", strip_accents(text).lower()) if w]

@@ -10,6 +10,7 @@ profile after the person confirms.
 Usage:
   python apply_rules.py signals-<environment>.aggregate.json [--rules ../assets/rules.json] [--defaults defaults.json]
                         [--out candidates-<environment>.json] [--profile profiles/profile-<environment>.md]
+                        [--signature "Profesor asociado, Facultad de Ingenieria" ...]
 
 Output schema:
 {
@@ -40,12 +41,12 @@ import argparse
 import json
 import re
 import sys
-import unicodedata
 from datetime import date, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from textnorm import matches, term_set, words as norm_words  # noqa: E402
+import profile_io  # noqa: E402
+from textnorm import matches, norm, term_set, words as norm_words  # noqa: E402
 
 DEFAULT_RULES = Path(__file__).resolve().parent.parent / "assets" / "rules.json"
 DEFAULT_DEFAULTS = Path(__file__).resolve().parent / "defaults.json"  # email.free_mail_domains
@@ -66,15 +67,6 @@ class InputError(Exception):
 
 
 # ---------- helpers ----------
-
-def norm(text: str) -> str:
-    text = unicodedata.normalize("NFKD", str(text))
-    return "".join(c for c in text if not unicodedata.combining(c)).lower().strip()
-
-
-def words(text: str) -> set[str]:
-    return {w for w in re.split(r"[^a-z0-9]+", norm(text)) if w}
-
 
 def day(value) -> date | None:
     try:
@@ -130,24 +122,19 @@ def read_json(path: Path, what: str) -> dict:
 def parse_profile(path: Path) -> dict[str, list[dict]]:
     """Sections of a profile as lists of rows keyed by column header (profile-schema.md)."""
     try:
-        text = path.read_text(encoding="utf-8")
+        return profile_io.parse_profile(path)[1]
     except OSError as exc:
         raise InputError(f"cannot read profile {path}: {exc}")
-    sections: dict[str, list[dict]] = {}
-    current, header = None, None
-    for line in text.splitlines():
-        if line.startswith("## "):
-            current, header = line[3:].strip(), None
-            sections[current] = []
-            continue
-        if current is None or not line.strip().startswith("|"):
-            continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if header is None:
-            header = cells
-        elif not all(set(c) <= set("-: ") for c in cells):
-            sections[current].append(dict(zip(header, cells)))
-    return sections
+
+
+def add_signature(agg: dict, text: str) -> None:
+    """Add the role evidence Claude read at N3 (signature, title line) as a `signature` role signal.
+
+    The scripts never read content, so this is the only way a signature reaches R-ROLE.
+    """
+    text = " ".join(str(text).split())[:80]
+    if text:
+        agg.setdefault("role_signals", []).append({"kind": "signature", "value": text, "level": "N3"})
 
 
 # ---------- rules ----------
@@ -230,6 +217,9 @@ class RuleEngine:
                 continue
             is_course = any(re.fullmatch(c, token) if c.startswith("^") else c == token for c in courses)
             evidence = [f"{' + '.join(sources)}", f"{months} months", f"last {t.get('last_seen')}"]
+            share = self.space_share(token)
+            if share is not None:
+                evidence.append(f"{share}% of stored space")
             c = candidate("Projects / Courses", display(token), confidence, "R-PROJECT", evidence,
                           t.get("last_seen"), status=self.project_status(t), kind="course" if is_course else "project")
             c["first_seen"] = t.get("first_seen")
@@ -241,6 +231,19 @@ class RuleEngine:
             self.clarify("Projects / Courses", "R-PROJECT",
                          "Which projects or courses do you work on in this environment?")
         return out
+
+    def space_share(self, token: str) -> int | None:
+        """Percent of stored space in top-level folders or labels named with the token (weight dimension).
+
+        Evidence only: it never changes a confidence. None below 1% or without weight data.
+        """
+        by_folder = (self.agg.get("weight") or {}).get("bytes_by_folder") or {}
+        total = sum(v for v in by_folder.values() if isinstance(v, (int, float)))
+        if not total:
+            return None
+        used = sum(v for f, v in by_folder.items() if isinstance(v, (int, float)) and token in norm_words(f))
+        share = round(100 * used / total)
+        return share if share >= 1 else None
 
     def project_status(self, t: dict) -> str | None:
         idle = self.days_since(t.get("last_seen"))
@@ -400,9 +403,7 @@ class RuleEngine:
         return kept + decayed
 
     def split_rejected(self, row: dict) -> tuple[str, str]:
-        text = next(iter(row.values()), "")
-        section, _, key = text.partition("›")
-        return section.strip(), key.strip()
+        return profile_io.split_line_ref(next(iter(row.values()), ""))
 
     @staticmethod
     def first_cell(row: dict) -> str:
@@ -533,6 +534,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--defaults", default=str(DEFAULT_DEFAULTS), help="default: scripts/defaults.json")
     ap.add_argument("--out", help="default: candidates-<environment>.json next to the aggregate")
     ap.add_argument("--profile", help="existing profiles/profile-<environment>.md to compare with")
+    ap.add_argument("--signature", action="append", default=[], metavar="TEXT",
+                    help="role evidence read at N3, such as a signature's title line; adds a `signature` role "
+                         "signal. Write the function and institution, never the person's name. Repeatable.")
     args = ap.parse_args(argv)
 
     try:
@@ -548,6 +552,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
+    for text in args.signature:
+        add_signature(agg, text)
     engine = RuleEngine(agg, rules_doc, profile, free_mail)
     result = engine.run()
     result = {"environment": result.pop("environment"), "rules_version": rules_doc.get("version"), **result}

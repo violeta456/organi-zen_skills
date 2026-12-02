@@ -62,7 +62,7 @@ Column values:
 
 - Write one claim per row. A row that says two things cannot be confirmed or rejected in one answer.
 - End every row with its tag: `[EVIDENCE: source]`, `[NEEDS VALIDATION: reason]` or `[NEEDS CLARIFICATION: question]`. Sensitive zones and Rejected have no tag, because they are records, not inferences.
-- Keep the first cell unique within its section. Diffs and suggestions point to a line as `Section › first cell`, for example `Projects / Courses › Thesis`.
+- Keep the first cell unique within its section. Diffs, suggestions and Rejected point to a line as `Section › first cell`, for example `Projects / Courses › Thesis`. `scripts/profile_io.py` builds and reads this format, and parses profiles for the other scripts.
 - Use only the statuses below.
 - Keep the profile under about 300 lines (`default`, change it in this section). Other skills load the whole profile, so a long one costs them context.
 - When it grows past the limit, summarize closed and inactive lines older than 12 months (`default`, change it in this section) in one row per year. For example: name `2024: 3 closed courses`, status `closed`, period `2024-01 → 2024-12`. The full rows stay in `profiles/history/`.

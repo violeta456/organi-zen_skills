@@ -67,11 +67,12 @@ class ApplyRulesTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def run_rules(self, agg: dict, profile: str | None = None, rules: dict | None = None) -> tuple[int, dict, str]:
+    def run_rules(self, agg: dict, profile: str | None = None, rules: dict | None = None,
+                  extra: tuple = ()) -> tuple[int, dict, str]:
         src = self.tmp / "signals-test.aggregate.json"
         src.write_text(json.dumps(agg), encoding="utf-8")
         out = self.tmp / "candidates.json"
-        argv = [str(src), "--out", str(out)]
+        argv = [str(src), "--out", str(out), *extra]
         if rules is not None:
             rules_path = self.tmp / "rules.json"
             rules_path.write_text(json.dumps(rules), encoding="utf-8")
@@ -200,6 +201,32 @@ environment: email-ana@uni.example
         self.assertEqual(prof_path.stat().st_mtime_ns, mtime)
         self.assertEqual(hashlib.sha256(prof_path.read_bytes()).hexdigest(), digest)
         self.assertEqual(prof_path.read_text(encoding="utf-8"), profile)
+
+    def test_weight_adds_space_share_to_project_evidence(self):
+        agg = aggregate(weight={"bytes_by_folder": {"Proyecto Atlas": 350, "Otros": 650, "Mini": 5}})
+        _, r, _ = self.run_rules(agg)
+        atlas = self.find(r, "Projects / Courses", "Atlas")[0]
+        self.assertIn("35% of stored space", atlas["evidence"])
+        self.assertEqual(atlas["confidence"], "high")  # weight never changes confidence
+        _, r, _ = self.run_rules(aggregate())  # no weight data: no share
+        self.assertFalse(any("stored space" in e for e in self.find(r, "Projects / Courses", "Atlas")[0]["evidence"]))
+
+    def test_signature_flag_reaches_r_role(self):
+        agg = aggregate(role_signals=[{"kind": "domain", "value": "uni.example", "level": "N0"}])
+        _, r, _ = self.run_rules(agg)
+        self.assertEqual(self.find(r, "Identity")[0]["confidence"], "none")
+        _, r, _ = self.run_rules(agg, extra=("--signature", "Profesor asociado, Facultad de Ingenieria"))
+        role = self.find(r, "Identity")[0]
+        self.assertEqual((role["rule_id"], role["confidence"]), ("R-ROLE", "high"))
+        self.assertIn("signature: Profesor asociado", role["tag"])
+
+    def test_local_interest_from_own_and_revisited_files(self):
+        agg = aggregate(env_type="local", topics=[
+            {"topic": "fotografia", "signal_types": ["own_file", "revisited"], "months_active": 4,
+             "last_seen": "2026-11-01", "obligatory": False}])
+        _, r, _ = self.run_rules(agg)
+        interest = self.find(r, "Interests", "Fotografia")[0]
+        self.assertEqual((interest["type"], interest["confidence"]), ("stable", "moderate"))
 
     def test_clarifications_capped_and_prioritized(self):
         agg = aggregate(tokens=[], role_signals=[{"kind": "domain", "value": "uni.example", "level": "N0"}])

@@ -28,9 +28,13 @@ import json
 import os
 import re
 import sys
-import unicodedata
 from datetime import date
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import profile_io  # noqa: E402
+from profile_io import line_ref  # noqa: E402
+from textnorm import norm  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE = HERE.parent / "assets" / "profile-template.md"
@@ -44,11 +48,6 @@ class InputError(Exception):
 
 
 # ---------- helpers ----------
-
-def norm(text: str) -> str:
-    text = unicodedata.normalize("NFKD", str(text))
-    return "".join(c for c in text if not unicodedata.combining(c)).lower().strip()
-
 
 def cell(value) -> str:
     """One table cell: no pipes or line breaks, so a value can never break the table."""
@@ -76,31 +75,9 @@ def read_template() -> list[tuple[str, list[str]]]:
 def parse_profile(path: Path) -> tuple[dict, dict[str, list[dict]]]:
     """Frontmatter as a flat dict, and rows per section keyed by column header."""
     try:
-        text = path.read_text(encoding="utf-8")
+        return profile_io.parse_profile(path)
     except OSError as exc:
         raise InputError(f"cannot read profile {path}: {exc}")
-    front: dict = {}
-    body = text
-    m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
-    if m:
-        body = text[m.end():]
-        for line in m.group(1).splitlines():
-            km = re.match(r"^\s*([A-Za-z_]+):\s*(.*)$", line)
-            if km:
-                front[km.group(1)] = km.group(2).strip()
-    sections: dict[str, list[dict]] = {}
-    current, header = None, None
-    for line in body.splitlines():
-        if line.startswith("## "):
-            current, header = line[3:].strip(), None
-            sections[current] = []
-        elif current and line.strip().startswith("|"):
-            cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            if header is None:
-                header = cells
-            elif not all(set(c) <= set("-: ") for c in cells):
-                sections[current].append(dict(zip(header, cells)))
-    return front, sections
 
 
 def read_json(path: Path, what: str) -> dict:
@@ -204,7 +181,7 @@ class Draft:
             if existing is None:
                 self.rows[section].append(row_for(section, c))
                 if self.has_profile:
-                    self.diff.append(("added", f"{section} › {cell(c['value'])}", ", ".join(c.get("evidence") or [])))
+                    self.diff.append(("added", line_ref(section, cell(c["value"])), ", ".join(c.get("evidence") or [])))
             elif change in {"inactive", "closed", "changed"}:
                 self.set_status(section, existing, c)
             elif c.get("last_seen") and existing.get("Last seen", "") < c["last_seen"]:
@@ -230,14 +207,14 @@ class Draft:
             if c.get("last_seen"):
                 row["Last seen"] = max(row.get("Last seen", ""), c["last_seen"])
             label = new if change != "changed" else "changed"
-            self.diff.append((label, f"{section} › {name}" + (f": {old} → {new}" if change == "changed" else ""),
+            self.diff.append((label, line_ref(section, name) + (f": {old} → {new}" if change == "changed" else ""),
                               evidence))
         elif change == "inactive":
             row[first_col] = f"{name} (inactive)"
-            self.diff.append(("inactive", f"{section} › {name}", evidence))
+            self.diff.append(("inactive", line_ref(section, name), evidence))
         else:
             row[first_col] = name
-            self.diff.append(("changed", f"{section} › {name}: inactive → active", evidence))
+            self.diff.append(("changed", line_ref(section, name) + ": inactive → active", evidence))
 
     def frontmatter(self) -> str:
         today = date.today().isoformat()

@@ -221,6 +221,23 @@ class AggregateTest(unittest.TestCase):
 
     # tokenizer
 
+    def test_local_revisited_file_is_a_second_interest_signal(self):
+        f = lambda id_, created, modified: item(  # noqa: E731
+            id_, "file", id_, "Hobbies", "modified", True, created, ext=id_.rsplit(".", 1)[-1], size=10,
+            modified=f"{modified}T10:00:00-05:00")
+        data = {"environment": "local-Documentos", "env_type": "local",
+                "window": {"from": "2025-12-01", "to": "2026-11-28"}, "items": [
+                    f("fotografia_paisajes.jpg", "2026-03-02", "2026-03-02"),
+                    f("fotografia_retratos.docx", "2026-04-10", "2026-08-20"),
+                    f("guitarra_acordes.docx", "2026-05-01", "2026-09-01")]}
+        code, r, _ = self.run_agg(data)
+        self.assertEqual(code, 0)
+        topics = {t["topic"]: t for t in r["topics"]}
+        self.assertEqual(topics["fotografia"]["signal_types"], ["own_file", "revisited"])
+        self.assertEqual(topics["fotografia"]["months_active"], 3)
+        # One file never gives two types: a single revisited file is one signal only.
+        self.assertEqual(topics["guitarra"]["signal_types"], ["revisited"])
+
     def test_tokenizer(self):
         self.assertEqual(agg.tokenize("Informe Final 2026-03-14 Cálculo MAT-101 de la sesión"),
                          ["informe", "calculo", "mat101", "sesion"])

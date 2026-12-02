@@ -33,10 +33,10 @@ Every number marked `default` can be changed in `assets/rules.json`, in the `par
 | `env_type` | `email`, `local` or `cloud`. |
 | `relationships.contacts[]` | `address`, `domain`, `sent`, `received`, `reciprocal_exchanges`, `exchange_dates`, `initiated_by_user`, `last_seen`. One exchange is a contact message that follows a send by the person, in the same thread or another one. Each thread gives at most one exchange. |
 | `tokens[]` | Candidate names for projects and courses: `token`, `count`, `sources` (any of `subjects`, `filenames`, `folders`, `labels`), `months_active`, `months`, `first_seen`, `last_seen`, `closure_signals` (closure terms seen with the token). `count` is the number of independent pieces of evidence: one per item, one per thread. Each piece gives the token one source only, the most specific one: a file named after its own folder counts as `filenames`, not also as `folders`, and a subject that repeats its label counts as `subjects`. |
-| `topics[]` | Candidate interests: `topic`, `signal_types` (`replied`, `starred`, `viewed`, `own_file`), `months_active`, `last_seen`, `obligatory` (true when every signal came from material the person did not choose). |
+| `topics[]` | Candidate interests: `topic`, `signal_types` (`replied`, `starred`, `viewed`, `own_file`, `revisited`: an own file modified in a later month than it was created; each file gives one type only), `months_active`, `last_seen`, `obligatory` (true when every signal came from material the person did not choose). |
 | `recurring[]` | Repeated sends or files with dates and numbers removed: `pattern`, `period` (`weekly`, `monthly`, `term`), `occurrences`, `dates`. |
 | `grouping` | `avg_depth`, `loose_files_pct`, `labeled_pct` and `inbox_pct` (email), `labels_used`, `folder_count`, `top_folders`, `files`, `messages`. Percentages run from 0 to 100. |
-| `role_signals[]` | `kind` (`domain`, `tool`, `folder_taxonomy`, `recipient_pattern`, `sensitive_zone`), `value`, `level`. A `sensitive_zone` signal names third-party zones, such as a students folder, which point to a role without being read. Add a `signature` signal by hand after an N3 read, because the scripts never read content. |
+| `role_signals[]` | `kind` (`domain`, `tool`, `folder_taxonomy`, `recipient_pattern`, `sensitive_zone`), `value`, `level`. A `sensitive_zone` signal names third-party zones, such as a students folder, which point to a role without being read. The scripts never read content: after an N3 read, pass the role evidence with `apply_rules.py --signature "<function, institution>"`, which adds a `signature` signal. Never pass the person's name. |
 | `sensitive_zones[]` | `path`, `kind` (`third_party` or `excluded_personal`). Used to fill the Sensitive zones section. |
 | `flags` | `possible_injection`: items left out because their name or path looked like instructions. `suppressed_sensitive_terms`: distinct `excluded_topics` words that were dropped. `suppressed_person_names`: distinct words dropped as person names. |
 
@@ -60,6 +60,7 @@ For update, the rules also read each existing line's last seen date and status f
 - Result: a candidate line in Projects / Courses. It is a course when the token matches one of `course_patterns`, and a project otherwise.
 - Comparison with the profile is exact: "Atlas" never updates the line "Atlas II". When an existing line contains the candidate's words, the candidate is still `added` and carries `possible_match` with that line, so Claude can ask whether they are the same. Course patterns include words such as "curso" or "syllabus", and course codes such as `mat101`.
 - Confidence: high when both thresholds are beaten by the `barely_factor` of R-CONFIDENCE. Otherwise moderate.
+- Weight: when top-level folders or labels whose name contains the token hold at least 1% of the stored space (`weight.bytes_by_folder`), that share is added to the evidence, such as "35% of stored space". It never changes the confidence.
 
 ### R-ACTIVE — active or paused
 
@@ -68,7 +69,7 @@ For update, the rules also read each existing line's last seen date and status f
 
 ### R-INTEREST-STABLE — stable or temporary interest
 
-- Condition: a topic that is not `obligatory` and did not already match R-PROJECT has at least 2 different `signal_types` (`default`, `min_signal_types`).
+- Condition: a topic that is not `obligatory` and did not already match R-PROJECT has at least 2 different `signal_types` (`default`, `min_signal_types`). In local folders, and in OneDrive or Dropbox, which lack `viewed` and `starred`, the two types come from `own_file` and `revisited`.
 - Result: a candidate line in Interests. Mark it stable when its `months_active` is at least 3 (`default`, `stable_months`), and temporary otherwise.
 - Confidence: high when it is stable and has more signal types than the minimum. Otherwise moderate.
 

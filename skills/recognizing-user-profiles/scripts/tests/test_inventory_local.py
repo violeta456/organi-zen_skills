@@ -37,7 +37,7 @@ def write(path: Path, text: str = "x", age_days: float | None = None) -> Path:
 
 
 def example_signals() -> dict:
-    text = (SKILL / "references" / "profile-dimensions.md").read_text(encoding="utf-8")
+    text = (SKILL / "references" / "signals-format.md").read_text(encoding="utf-8")
     return json.loads(re.search(r"```json\n(.*?)```", text, re.S).group(1))
 
 

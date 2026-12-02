@@ -2,7 +2,7 @@
 
 How to read an email environment (Gmail or Outlook): what to collect, what each signal is worth, what counts as noise, and how to collect at scale. Read this file only when the environment is email.
 
-The item format is in `profile-dimensions.md`. Reading levels and categories you must never infer are in `privacy.md`. Thresholds that turn signals into profile lines are in `inference-rules.md`.
+The item format is in `signals-format.md`. Reading levels and categories you must never infer are in `privacy.md`. Thresholds that turn signals into profile lines are in `inference-rules.md`.
 
 Every number marked `default` can be changed. Edit the key shown next to it in `scripts/defaults.json`.
 

@@ -2,7 +2,7 @@
 
 How to read a cloud storage environment: Google Drive, OneDrive or Dropbox. Cloud storage has metadata that the file explorer lacks: who owns a file, who edits it and what the person viewed. Read this file only when the environment is cloud.
 
-The item format is in `profile-dimensions.md`. Reading levels and forbidden metadata are in `privacy.md`. Thresholds are in `inference-rules.md`.
+The item format is in `signals-format.md`. Reading levels and forbidden metadata are in `privacy.md`. Thresholds are in `inference-rules.md`.
 
 Every number marked `default` can be changed. Edit the key shown next to it in `scripts/defaults.json`.
 
@@ -41,7 +41,7 @@ When own files in the window exceed 5,000 (`default`, `cloud.max_files`), sample
 
 ### Mapping a file to an item
 
-Write one item per action, as `profile-dimensions.md` describes. Drive names are shown here. The equivalents for the other providers are in the next table.
+Write one item per action, as `signals-format.md` describes. Drive names are shown here. The equivalents for the other providers are in the next table.
 
 | Item field | Value |
 |---|---|

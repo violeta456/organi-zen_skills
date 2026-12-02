@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Inventory a local folder into signals-<environment>.json, using metadata only.
 
-The output follows the schema in references/profile-dimensions.md. The signals and the
+The output follows the schema in references/signals-format.md. The signals and the
 noise come from references/signals-local.md. Sensitive zones follow references/privacy.md.
 
 The script reads only the file system's own metadata: names, sizes, dates and attributes.
@@ -33,12 +33,11 @@ import random
 import re
 import stat
 import sys
-import unicodedata
 from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from textnorm import matches, term_set  # noqa: E402
+from textnorm import matches, term_set, words  # noqa: E402
 
 # Defaults. Change them here.
 HERE = Path(__file__).resolve().parent
@@ -127,20 +126,9 @@ def extension(name: str) -> str | None:
     return name.rsplit(".", 1)[-1].lower() or None
 
 
-def tokens(name: str) -> set[str]:
-    text = unicodedata.normalize("NFKD", name)
-    text = "".join(c for c in text if not unicodedata.combining(c)).lower()
-    return {t for t in re.split(r"[^a-z0-9]+", text) if t}
-
-
 def name_key(name: str) -> str:
-    return "".join(tokens_list(name))
-
-
-def tokens_list(name: str) -> list[str]:
-    text = unicodedata.normalize("NFKD", name)
-    text = "".join(c for c in text if not unicodedata.combining(c)).lower()
-    return [t for t in re.split(r"[^a-z0-9]+", text) if t]
+    """Words of a name joined, so "Curso_Python.zip" and "curso python" compare equal."""
+    return "".join(words(name))
 
 
 def version_of(name: str) -> str | None:
@@ -187,7 +175,7 @@ def dir_noise(name: str, rel: str, depth: int, abspath: str, st: os.stat_result,
         return "system_folder"
     if is_synced(name, abspath):
         return "cloud_synced"
-    if any(matches(w, sensitive) for w in tokens(name)):
+    if any(matches(w, sensitive) for w in words(name)):
         return "sensitive_zone"
     return None
 
